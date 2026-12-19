@@ -12,7 +12,10 @@ export async function health(ctx: Ctx): Promise<Response> {
     const schema = await ctx.env.DB.prepare(
       "SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'table' AND name IN ('sources', 'collected_items', 'topics', 'sessions', 'user_settings', 'login_attempts')"
     ).first<{ count: number }>();
-    schemaReady = Number(schema?.count ?? 0) === 6;
+    const retention = await ctx.env.DB.prepare(
+      "SELECT COUNT(*) AS count FROM user_settings WHERE key IN ('retention.window_hours', 'retention.reports_keep')"
+    ).first<{ count: number }>();
+    schemaReady = Number(schema?.count ?? 0) === 6 && Number(retention?.count ?? 0) === 2;
   } catch (error) {
     dbError = (error as Error).message;
   }
