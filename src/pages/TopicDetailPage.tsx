@@ -68,7 +68,7 @@ export default function TopicDetailPage() {
           <div className="grow">
             <h1 style={{ margin: '0 0 8px', fontSize: 20 }}>{topic.title}</h1>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-              <Badge tone={scoreTone(topic.trend_score)}>مؤشر {Math.round(topic.trend_score)}</Badge>
+              <Badge tone={scoreTone(topic.trend_score)}>مؤشر {Math.round(topic.trend_score)} من ١٠٠</Badge>
               <Badge>{STATE_LABELS[topic.trend_state] ?? topic.trend_state}</Badge>
               <Badge>{categoryLabel(topic.category)}</Badge>
               <Badge>{SCOPE_LABELS[topic.geo_scope ?? 'other'] ?? 'غير محدد'}</Badge>
@@ -97,7 +97,10 @@ export default function TopicDetailPage() {
 
       <div className="grid cols-2">
         <div className="card">
-          <h2>مكوّنات المؤشر</h2>
+          <h2>مكوّنات المؤشر (من ١٠٠)</h2>
+          <p className="hint" style={{ marginTop: 0 }}>
+            المؤشر رقم من ٠ إلى ١٠٠: كل ما زاد، زادت سرعة انتشار القضية واتساع مصادرها وارتباطها بالمحلة. أقل من ١٥ «مراقبة»، ١٥+ «صاعد»، ٣٠+ «سريع النمو»، ٤٥+ «مرتفع النشاط». المكوّنات تحت بتوضح من فين جاء الرقم.
+          </p>
           {snapshots.length === 0 ? (
             <Empty text="لا توجد لقطات مؤشر بعد." />
           ) : (

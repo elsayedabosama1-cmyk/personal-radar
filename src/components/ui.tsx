@@ -41,7 +41,7 @@ export function TopicCard({ topic }: { topic: Topic }) {
         <h3>
           <Link to={`/topics/${topic.id}`}>{topic.title}</Link>
         </h3>
-        <Badge tone={scoreTone(topic.trend_score)}>مؤشر {Math.round(topic.trend_score)}</Badge>
+        <Badge tone={scoreTone(topic.trend_score)}>مؤشر {Math.round(topic.trend_score)} من ١٠٠</Badge>
       </div>
       <div className="meta">
         <Badge>{STATE_LABELS[topic.trend_state] ?? topic.trend_state}</Badge>

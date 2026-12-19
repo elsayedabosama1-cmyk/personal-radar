@@ -178,3 +178,17 @@ input:focus, select:focus, textarea:focus { outline: 1px solid var(--accent); }
   .report-print { display: block; }
   .report-print pre { color: #111; white-space: pre-wrap; }
 }
+
+.report-md h2 { font-size: 17px; margin: 6px 0 10px; }
+.report-md h3 { font-size: 14px; margin: 14px 0 6px; color: var(--accent); }
+.report-md p { margin: 4px 0; font-size: 12.5px; line-height: 1.9; }
+.report-md li { font-size: 12.5px; line-height: 1.9; margin-inline-start: 16px; }
+
+@media print {
+  .reports-page > .topbar,
+  .reports-page > .grid > .card:not(.report-card) { display: none !important; }
+  .reports-page > .grid { display: block !important; }
+  .report-card { padding: 0; border: none; }
+  .report-md h2, .report-md h3 { color: #111; }
+  .report-md p, .report-md li { color: #111; }
+}

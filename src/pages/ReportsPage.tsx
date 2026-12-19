@@ -9,6 +9,28 @@ interface ReportsResponse {
   reports: ReportSummary[];
 }
 
+
+function renderInline(text: string) {
+  const parts = text.split(/\*\*(.+?)\*\*/g);
+  return parts.map((part, index) => (index % 2 === 1 ? <strong key={index}>{part}</strong> : <span key={index}>{part}</span>));
+}
+
+function ReportBody({ markdown }: { markdown: string }) {
+  const lines = markdown.split('\n');
+  return (
+    <div className="report-md">
+      {lines.map((line, index) => {
+        const key = `${index}-${line.slice(0, 12)}`;
+        if (line.startsWith('## ')) return <h3 key={key}>{line.slice(3)}</h3>;
+        if (line.startsWith('# ')) return <h2 key={key}>{line.slice(2)}</h2>;
+        if (line.startsWith('- ')) return <li key={key}>{renderInline(line.slice(2))}</li>;
+        if (line.trim() === '') return <div key={key} style={{ height: 6 }} />;
+        return <p key={key}>{renderInline(line)}</p>;
+      })}
+    </div>
+  );
+}
+
 export default function ReportsPage() {
   const { data, loading, error, reload } = useApi<ReportsResponse>('/api/reports');
   const [busy, setBusy] = useState(false);
@@ -46,7 +68,7 @@ export default function ReportsPage() {
   };
 
   return (
-    <div className="list">
+    <div className="list reports-page">
       <div className="topbar">
         <div>
           <h1>التقرير الذكي</h1>
@@ -73,15 +95,15 @@ export default function ReportsPage() {
                 <div className="title">{report.title}</div>
                 <div className="meta">
                   <span>{formatDateTime(report.created_at)}</span>
-                  <Badge tone={report.channel === 'telegram' ? 'ok' : 'low'}>{report.channel === 'telegram' ? 'أُرسل إلى تليجرام' : 'داخل التطبيق'}</Badge>
+                  <Badge>داخل التطبيق</Badge>
                 </div>
               </button>
             ))}
           </div>
         </div>
 
-        <div className="card">
-          <div className="row" style={{ alignItems: 'center', marginBottom: 8 }}>
+        <div className="card report-card">
+          <div className="row no-print" style={{ alignItems: 'center', marginBottom: 8 }}>
             <h2 style={{ margin: 0 }}>معاينة التقرير</h2>
             {openId !== null && body ? (
               <button className="btn" onClick={() => window.print()}>
@@ -93,7 +115,7 @@ export default function ReportsPage() {
             {openId === null ? (
               <Empty text="اختر تقريرًا أو ولّد تقريرًا جديدًا." />
             ) : body ? (
-              <pre style={{ whiteSpace: 'pre-wrap', fontFamily: 'inherit', fontSize: 12.5, lineHeight: 1.9, margin: 0 }}>{body}</pre>
+              <ReportBody markdown={body} />
             ) : (
               <Loading label="جارٍ تحميل التقرير…" />
             )}
@@ -101,13 +123,6 @@ export default function ReportsPage() {
         </div>
       </div>
 
-      <div className="card">
-        <h2>إرسال تليجرام</h2>
-        <p className="hint">
-          الإرسال يعمل فقط عند ضبط TELEGRAM_BOT_TOKEN وTELEGRAM_CHAT_ID كأسرار على الـWorker. بدونها يُسجَّل التقرير والتنبيه داخل
-          التطبيق بحالة «بانتظار إعداد»، ولا يُدّعى أنه أُرسل.
-        </p>
-      </div>
     </div>
   );
 }
