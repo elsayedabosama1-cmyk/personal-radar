@@ -8,7 +8,7 @@
 > | Worker | `personal-radar-api` | منشور ويعمل — `https://personal-radar-api.elsayedabosama1.workers.dev` |
 > | الواجهة | تُخدَم من نفس الـWorker (Workers Static Assets) | منشورة مع الـWorker |
 > | Cron Trigger | `*/30 * * * *` | مفعّل |
-> | السر المستخدم | `ADMIN_PASSWORD` | مضبوط كـCloudflare Secret؛ `SESSION_SECRET` غير مستخدم في الكود الحالي |
+> | السر المستخدم | `ADMIN_PASSWORD` | مضبوط كـCloudflare Secret. لا يوجد سر توقيع جلسات: رمز الجلسة عشوائي 256-بت ويُخزَّن مُهشّرًا (SHA-256) في جدول `sessions` |
 >
 > `/api/health` يرد: `database: connected` و`schema_ready: true` و`readiness: ready` بعد تطبيق الترحيلات الستة وبذور نافذة الاحتفاظ. قبل ذلك يرجع HTTP 503 مع `readiness: migrations_required` حتى لا يُعرض التطبيق كجاهز بقاعدة بلا جداول.
 >
@@ -44,7 +44,6 @@ npx wrangler d1 execute personal-radar-db --remote \
 
 ```bash
 npx wrangler secret put ADMIN_PASSWORD      # كلمة مرور الدخول الشخصية
-npx wrangler secret put SESSION_SECRET      # 32 حرفًا عشوائيًا على الأقل
 # اختياري (غير مطلوب للتشغيل):
 npx wrangler secret put YOUTUBE_API_KEY
 npx wrangler secret put TELEGRAM_BOT_TOKEN

@@ -2,7 +2,6 @@
 # في الإنتاج: wrangler secret put <NAME>
 
 ADMIN_PASSWORD=change-me-strong-password
-SESSION_SECRET=change-me-random-32-chars-minimum
 DEV_NO_AUTH=1
 
 # بوت Telegram (اختياري). بدونه تُسجَّل التنبيهات والتقارير داخل التطبيق فقط.

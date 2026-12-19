@@ -114,7 +114,6 @@ npm run build
 wrangler d1 create personal-radar-db          # ثم ضع database_id في wrangler.toml
 wrangler d1 migrations apply personal-radar-db --remote
 wrangler secret put ADMIN_PASSWORD
-wrangler secret put SESSION_SECRET
 wrangler deploy                                # Worker + Cron
 wrangler pages deploy dist --project-name personal-radar
 ```
