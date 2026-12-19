@@ -1,0 +1,216 @@
+import type { Env } from '../env';
+import type { CollectResult, RawItem, SourceRow } from './types';
+import { collectRss } from './rss';
+import { collectHtml } from './html';
+import { collectYoutube } from './youtube';
+import { collectTelegram } from './telegram';
+import { canonicalUrl, sha256Hex, truncate } from '../lib/text';
+import { nowIso, daysAgoIso } from '../lib/time';
+import { classifyCategory, loadLocations, matchLocations, prepareLocations, resolveGeoScope } from '../analysis/geo';
+import { assignPendingItems } from '../analysis/cluster';
+import { readTrendSettings, refreshTrend } from '../analysis/trend';
+import { evaluateAlerts } from '../analysis/alerts';
+import { refreshTopicInsights } from '../analysis/insights';
+
+export interface IngestSummary {
+  startedAt: string;
+  finishedAt: string;
+  sourcesRun: number;
+  sourcesFailed: number;
+  itemsFound: number;
+  itemsNew: number;
+  topicsCreated: number;
+  topicsUpdated: number;
+  alertsCreated: number;
+  perSource: { key: string; status: string; found: number; added: number; error?: string }[];
+}
+
+export async function getSettings(env: Env): Promise<Map<string, string>> {
+  const rows = await env.DB.prepare('SELECT key, value FROM user_settings').all<{ key: string; value: string }>();
+  return new Map((rows.results ?? []).map((r) => [r.key, r.value]));
+}
+
+export async function setSetting(env: Env, key: string, value: string): Promise<void> {
+  await env.DB.prepare(
+    'INSERT INTO user_settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at'
+  )
+    .bind(key, value, nowIso())
+    .run();
+}
+
+function pickCollector(source: SourceRow): ((s: SourceRow, env: Env) => Promise<CollectResult>) | null {
+  if (source.platform === 'rss') return (s, env) => collectRss(s, env);
+  if (source.platform === 'website') return (s, env) => collectHtml(s, env);
+  if (source.platform === 'youtube') return (s, env) => collectYoutube(s, env);
+  if (source.platform === 'telegram') return (s, env) => collectTelegram(s, env);
+  return null;
+}
+
+function isDue(source: SourceRow, force: boolean): boolean {
+  if (force) return true;
+  if (!source.last_run_at) return true;
+  const next = new Date(source.last_run_at).getTime() + source.interval_minutes * 60_000;
+  return Date.now() >= next;
+}
+
+export async function storeItems(env: Env, source: SourceRow, rawItems: RawItem[], maxItems: number): Promise<number> {
+  const locations = prepareLocations(await loadLocations(env.DB));
+  let added = 0;
+
+  for (const raw of rawItems.slice(0, maxItems)) {
+    if (!raw.url || !raw.title) continue;
+    const canonical = canonicalUrl(raw.url);
+    const contentHash = await sha256Hex(`${canonical}|${raw.title}`);
+    const titleHash = await sha256Hex(raw.title.toLowerCase());
+    const text = `${raw.title} ${raw.excerpt ?? ''}`;
+    // المطابقة تبدأ بالعنوان. المطابقة من الوصف وحده تستبعد اسم المدينة العام
+    // لتقليل الأخطاء الناتجة عن روابط وعناوين أخرى داخل وصف الخلاصة.
+    const titleMatches = matchLocations(raw.title, locations);
+    const matches = titleMatches.length
+      ? titleMatches
+      : matchLocations(raw.excerpt ?? '', locations).filter((m) => !(m.kind === 'city' && m.scope === 'mahalla'));
+    const geoScope = resolveGeoScope(matches, raw.title);
+    const category = classifyCategory(text) ?? source.category ?? null;
+
+    const result = await env.DB.prepare(
+      `INSERT OR IGNORE INTO collected_items
+        (source_id, external_id, url, canonical_url, title, excerpt, body, author, platform, published_at,
+         content_hash, title_hash, engagement_json, geo_scope, locations_json, category, processing_status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`
+    )
+      .bind(
+        source.id,
+        raw.externalId,
+        raw.url,
+        canonical,
+        truncate(raw.title, 240),
+        raw.excerpt ? truncate(raw.excerpt, 600) : null,
+        raw.body ? truncate(raw.body, 8000) : null,
+        raw.author,
+        source.platform,
+        raw.publishedAt,
+        contentHash,
+        titleHash,
+        raw.engagement ? JSON.stringify(raw.engagement) : null,
+        geoScope,
+        JSON.stringify(matches),
+        category
+      )
+      .run();
+
+    if (result.meta.changes > 0) added += 1;
+  }
+
+  return added;
+}
+
+export async function runIngestion(env: Env, options: { sourceId?: number; force?: boolean } = {}): Promise<IngestSummary> {
+  const startedAt = nowIso();
+  const settings = await getSettings(env);
+  const maxItems = Number(settings.get('sources.max_items_per_run') ?? '40');
+
+  const sourcesQuery = options.sourceId
+    ? env.DB.prepare('SELECT * FROM sources WHERE id = ?').bind(options.sourceId)
+    : env.DB.prepare('SELECT * FROM sources WHERE enabled = 1 ORDER BY id');
+
+  const sources = (await sourcesQuery.all<SourceRow>()).results ?? [];
+  const perSource: IngestSummary['perSource'] = [];
+  let itemsFound = 0;
+  let itemsNew = 0;
+  let failed = 0;
+  let ran = 0;
+
+  for (const source of sources) {
+    if (!isDue(source, options.force ?? false)) continue;
+    if (source.status === 'needs_setup' && source.access !== 'public') {
+      perSource.push({ key: source.key, status: 'skipped', found: 0, added: 0, error: 'المصدر يحتاج إعدادًا/صلاحية' });
+      continue;
+    }
+    const collector = pickCollector(source);
+    if (!collector) {
+      perSource.push({ key: source.key, status: 'skipped', found: 0, added: 0, error: 'لا يوجد جامع لهذه المنصة' });
+      continue;
+    }
+
+    const run = await env.DB.prepare('INSERT INTO collection_runs (source_id, started_at, status) VALUES (?, ?, ?)')
+      .bind(source.id, nowIso(), 'running')
+      .run();
+    const runId = Number(run.meta.last_row_id);
+    ran += 1;
+
+    try {
+      const result = await collector(source, env);
+      const added = await storeItems(env, source, result.items, maxItems);
+      itemsFound += result.items.length;
+      itemsNew += added;
+      perSource.push({ key: source.key, status: 'ok', found: result.items.length, added });
+
+      await env.DB.prepare(
+        `UPDATE sources SET last_run_at = ?, last_success_at = ?, last_error = NULL, consecutive_failures = 0,
+          status = CASE WHEN access = 'public' THEN 'active' ELSE status END, updated_at = ? WHERE id = ?`
+      )
+        .bind(nowIso(), nowIso(), nowIso(), source.id)
+        .run();
+      await env.DB.prepare('UPDATE collection_runs SET finished_at = ?, status = ?, items_found = ?, items_new = ? WHERE id = ?')
+        .bind(nowIso(), 'ok', result.items.length, added, runId)
+        .run();
+    } catch (error) {
+      const message = truncate((error as Error).message, 300);
+      failed += 1;
+      perSource.push({ key: source.key, status: 'error', found: 0, added: 0, error: message });
+      await env.DB.prepare(
+        `UPDATE sources SET last_run_at = ?, last_error = ?, consecutive_failures = consecutive_failures + 1,
+          status = CASE WHEN consecutive_failures + 1 >= 3 THEN 'error' ELSE status END, updated_at = ? WHERE id = ?`
+      )
+        .bind(nowIso(), message, nowIso(), source.id)
+        .run();
+      await env.DB.prepare('UPDATE collection_runs SET finished_at = ?, status = ?, error = ? WHERE id = ?')
+        .bind(nowIso(), 'error', message, runId)
+        .run();
+    }
+  }
+
+  const assign = await assignPendingItems(env, {
+    threshold: Number(settings.get('cluster.similarity_threshold') ?? '0.42'),
+    windowHours: Number(settings.get('cluster.window_hours') ?? '72')
+  });
+
+  const trendCfg = readTrendSettings(settings);
+  const touched = await env.DB.prepare(
+    `SELECT DISTINCT topic_id FROM topic_items WHERE added_at >= ?`
+  )
+    .bind(startedAt)
+    .all<{ topic_id: number }>();
+
+  const touchedIds = (touched.results ?? []).map((row) => row.topic_id);
+  for (const topicId of touchedIds) {
+    await refreshTrend(env, topicId, trendCfg);
+  }
+  if (touchedIds.length > 0) await refreshTopicInsights(env, touchedIds);
+
+  const alertsCreated = await evaluateAlerts(env, settings);
+  await pruneOldData(env, settings);
+
+  return {
+    startedAt,
+    finishedAt: nowIso(),
+    sourcesRun: ran,
+    sourcesFailed: failed,
+    itemsFound,
+    itemsNew,
+    topicsCreated: assign.created,
+    topicsUpdated: assign.attached,
+    alertsCreated,
+    perSource
+  };
+}
+
+export async function pruneOldData(env: Env, settings: Map<string, string>): Promise<void> {
+  const itemDays = Number(settings.get('retention.items_days') ?? '120');
+  const runDays = Number(settings.get('retention.runs_days') ?? '30');
+  const itemCutoff = daysAgoIso(itemDays);
+  const runCutoff = daysAgoIso(runDays);
+  await env.DB.prepare('DELETE FROM collected_items WHERE COALESCE(published_at, collected_at) < ? AND topic_id IS NULL').bind(itemCutoff).run();
+  await env.DB.prepare('DELETE FROM collection_runs WHERE started_at < ?').bind(runCutoff).run();
+  await env.DB.prepare("DELETE FROM login_attempts WHERE at < ?").bind(daysAgoIso(7)).run();
+}

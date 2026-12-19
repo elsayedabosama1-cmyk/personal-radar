@@ -1,0 +1,13 @@
+node_modules/
+dist/
+dist-ssr/
+.dev.vars
+.env
+.env.local
+*.local
+.DS_Store
+coverage/
+.vscode/
+.idea/
+*.log
+.wrangler/

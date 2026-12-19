@@ -1,0 +1,41 @@
+{
+  "name": "personal-radar",
+  "version": "0.1.0",
+  "description": "PERSONAL RADAR — نظام رصد وتحليل محلي مستقل للمحلة الكبرى ومصر",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "typecheck": "tsc -p tsconfig.app.json --noEmit && tsc -p tsconfig.worker.json --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "worker:dev": "wrangler dev",
+    "db:migrate:local": "wrangler d1 migrations apply personal-radar-db --local",
+    "db:migrate:remote": "wrangler d1 migrations apply personal-radar-db --remote",
+    "icons": "node scripts/make-icons.mjs",
+    "deploy:api": "wrangler deploy",
+    "deploy:web": "wrangler pages deploy dist --project-name personal-radar"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "fast-xml-parser": "^5.12.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-router-dom": "^7.18.8",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261217.1",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.4",
+    "vite-plugin-pwa": "^2.0.0",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.176.0"
+  },
+  "private": true,
+  "type": "module"
+}

@@ -1,0 +1,23 @@
+name = "personal-radar-api"
+main = "worker/index.ts"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+[observability]
+enabled = true
+
+[vars]
+APP_NAME = "PERSONAL RADAR"
+ENVIRONMENT = "production"
+PAID_SERVICES_ENABLED = "0"
+AI_ENABLED = "0"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "personal-radar-db"
+# استبدل هذا المعرف بمعرّف قاعدة D1 بعد إنشائها: wrangler d1 create personal-radar-db
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "db/migrations"
+
+[triggers]
+crons = ["*/30 * * * *"]
