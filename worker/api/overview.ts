@@ -4,17 +4,25 @@ import { trendStateLabel } from '../analysis/trend';
 
 export async function health(ctx: Ctx): Promise<Response> {
   let dbOk = false;
+  let schemaReady = false;
   let dbError: string | null = null;
   try {
     await ctx.env.DB.prepare('SELECT 1').first();
     dbOk = true;
+    const schema = await ctx.env.DB.prepare(
+      "SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'table' AND name IN ('sources', 'collected_items', 'topics', 'sessions', 'user_settings', 'login_attempts')"
+    ).first<{ count: number }>();
+    schemaReady = Number(schema?.count ?? 0) === 6;
   } catch (error) {
     dbError = (error as Error).message;
   }
+  const ready = dbOk && schemaReady;
   return json({
     app: ctx.env.APP_NAME ?? 'PERSONAL RADAR',
-    ok: dbOk,
+    ok: ready,
     database: dbOk ? 'connected' : 'error',
+    schema_ready: schemaReady,
+    readiness: ready ? 'ready' : dbOk ? 'migrations_required' : 'database_unavailable',
     database_error: dbError,
     auth_configured: Boolean(ctx.env.ADMIN_PASSWORD) || ctx.env.DEV_NO_AUTH === '1',
     youtube_mode: 'public_rss_and_search_page',
@@ -22,7 +30,7 @@ export async function health(ctx: Ctx): Promise<Response> {
     ai_enabled: ctx.env.AI_ENABLED === '1',
     paid_services_enabled: ctx.env.PAID_SERVICES_ENABLED === '1',
     time: new Date().toISOString()
-  });
+  }, ready ? 200 : 503);
 }
 
 export async function overview(ctx: Ctx): Promise<Response> {
