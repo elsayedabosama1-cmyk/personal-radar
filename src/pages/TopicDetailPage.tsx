@@ -68,7 +68,7 @@ export default function TopicDetailPage() {
           <div className="grow">
             <h1 style={{ margin: '0 0 8px', fontSize: 20 }}>{topic.title}</h1>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-              <Badge tone={scoreTone(topic.trend_score)}>مؤشر {Math.round(topic.trend_score)} من ١٠٠</Badge>
+              <Badge tone={scoreTone(topic.trend_score)}>مؤشر {Math.round(topic.trend_score).toLocaleString('ar-EG')} من ١٠٠</Badge>
               <Badge>{STATE_LABELS[topic.trend_state] ?? topic.trend_state}</Badge>
               <Badge>{categoryLabel(topic.category)}</Badge>
               <Badge>{SCOPE_LABELS[topic.geo_scope ?? 'other'] ?? 'غير محدد'}</Badge>
