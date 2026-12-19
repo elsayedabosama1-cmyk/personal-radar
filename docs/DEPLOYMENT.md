@@ -8,7 +8,7 @@
 > | Worker | `personal-radar-api` | منشور ويعمل — `https://personal-radar-api.elsayedabosama1.workers.dev` |
 > | الواجهة | تُخدَم من نفس الـWorker (Workers Static Assets) | منشورة مع الـWorker |
 > | Cron Trigger | `*/30 * * * *` | مفعّل |
-> | الأسرار | `ADMIN_PASSWORD`, `SESSION_SECRET` | مضبوطة كـCloudflare Secrets |
+> | السر المستخدم | `ADMIN_PASSWORD` | مضبوط كـCloudflare Secret؛ `SESSION_SECRET` غير مستخدم في الكود الحالي |
 >
 > `/api/health` يرد فعلًا: `database: connected`، `auth_configured: true`، `youtube_mode: public_rss_and_search_page`.
 >
