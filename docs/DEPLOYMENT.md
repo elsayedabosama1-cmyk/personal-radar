@@ -1,6 +1,22 @@
 # النشر
 
-> **حالة المشروع:** لم يُنشر بعد. لا توجد موارد Cloudflare منشأة لهذا المشروع، ولم يُدفع أي شيء إلى أي حساب. الخطوات أدناه تُنفَّذ فقط بعد موافقة صاحب الحساب.
+> **الحالة الفعلية (2026-12-20):** الموارد أُنشئت ونُشر الـWorker.
+>
+> | المورد | الاسم / المعرف | الحالة |
+> | --- | --- | --- |
+> | D1 database | `personal-radar-db` — `2c03f8fc-44ad-407b-a229-ec9dbce74ca6` | أُنشئت، **الجداول غير مطبَّقة بعد** |
+> | Worker | `personal-radar-api` | منشور ويعمل — `https://personal-radar-api.elsayedabosama1.workers.dev` |
+> | الواجهة | تُخدَم من نفس الـWorker (Workers Static Assets) | منشورة مع الـWorker |
+> | Cron Trigger | `*/30 * * * *` | مفعّل |
+> | الأسرار | `ADMIN_PASSWORD`, `SESSION_SECRET` | مضبوطة كـCloudflare Secrets |
+>
+> `/api/health` يرد فعلًا: `database: connected`، `auth_configured: true`، `youtube_mode: public_rss_and_search_page`.
+>
+> **الخطوة المتبقية:** تطبيق الـmigrations على القاعدة البعيدة موقوف لأن الحساب استهلك حد الكتابة اليومي في خطة D1 المجانية (`code: 7500`). يُعاد بعد 00:00 UTC. حتى ذلك الحين القاعدة بلا جداول، وأي شاشة تعتمد على البيانات سترجع خطأ.
+>
+> **مشروع Pages منفصل غير منشور:** الواجهة تُخدَم من الـWorker لتوحيد أصل الجلسة (كوكي عبر أصلين مختلفين تمنعه المتصفحات). إن أردت Pages لاحقًا فلا بد من وسيط `/api` على نفس النطاق.
+>
+> **اعتماد على توكن:** النشر يستخدم توكن Cloudflare محفوظًا في خزنة المستخدم باسم «Cloudflare API token — mirsad deploy» (Account.D1 + Account.Workers Scripts، مسموح للـsandbox). لو تغيّر أو أُلغي، أنشئ توكنًا بديلًا بنفس الصلاحيات وحدّثه في الخزنة.
 
 ## 1) إنشاء قاعدة D1 (مستقلة)
 
@@ -52,6 +68,10 @@ curl https://personal-radar-api.<subdomain>.workers.dev/api/health
 
 يجب أن يُرجع `"database": "connected"`.
 
+## 4-ب) بديل: نشر الواجهة على Pages (غير مستخدم حاليًا)
+
+> حاليًا الواجهة تُخدَم من الـWorker نفسه. استخدم هذا القسم فقط لو قررت فصلها لاحقًا، وتذكّر أن الجلسة ستحتاج وسيط `/api` على نفس النطاق.
+
 ## 5) نشر الواجهة على Pages
 
 ```bash
@@ -97,3 +117,14 @@ npx wrangler d1 delete personal-radar-db   # حذف القاعدة (لا رجع�
 ```bash
 npx wrangler d1 export personal-radar-db --remote --output backup-$(date +%F).sql
 ```
+
+## CI (GitHub Actions)
+
+ملف الـworkflow جاهز لكنه محفوظ باسم `docs/ci.yml.example` وليس `.github/workflows/ci.yml`، لأن التوكن المستخدم للدفع بصلاحية `repo` فقط، وGitHub يرفض دفع ملفات workflow بدونه.
+
+لتشغيل CI:
+1. أنشئ توكنًا كلاسيكيًا بصلاحية `workflow` (إضافة إلى `repo`).
+2. انقل الملف: `mkdir -p .github/workflows && cp docs/ci.yml.example .github/workflows/ci.yml`
+3. commit وpush.
+
+الملف يشغّل: `npm ci` ثم `npm run typecheck` ثم `npm test` ثم `npm run build`.
