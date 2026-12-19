@@ -59,7 +59,9 @@ async function handle(request: Request, env: Env): Promise<Response> {
   if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS_HEADERS });
 
   if (!url.pathname.startsWith('/api/')) {
-    return json({ error: 'واجهة API فقط. الواجهة الأمامية تُنشر على Cloudflare Pages.', docs: '/api/health' }, 404);
+    // الواجهة تُخدَم من نفس الـWorker (أصول ثابتة) لضمان نفس الأصل للكوكي والجلسة.
+    if (env.ASSETS) return env.ASSETS.fetch(request);
+    return json({ error: 'واجهة API فقط، ولا توجد أصول ثابتة مرتبطة.', docs: '/api/health' }, 404);
   }
 
   for (const route of ROUTES) {
