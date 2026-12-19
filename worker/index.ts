@@ -23,7 +23,7 @@ interface Route {
 const ROUTES: Route[] = [
   { method: 'GET', pattern: /^\/api\/health$/, handler: health, public: true },
   { method: 'POST', pattern: /^\/api\/auth\/login$/, handler: login, public: true },
-  { method: 'POST', pattern: /^\/api\/auth\/logout$/, handler: logout },
+  { method: 'POST', pattern: /^\/api\/auth\/logout$/, handler: logout, public: true },
   { method: 'GET', pattern: /^\/api\/auth\/me$/, handler: me, public: true },
   { method: 'GET', pattern: /^\/api\/overview$/, handler: overview },
   { method: 'GET', pattern: /^\/api\/topics$/, handler: listTopics },
