@@ -29,7 +29,7 @@ const EDITABLE = [
   { key: 'reports.morning_hour_cairo', label: 'ساعة التقرير الصباحي (القاهرة)' },
   { key: 'reports.evening_hour_cairo', label: 'ساعة التقرير المسائي (القاهرة)' },
   { key: 'sources.max_items_per_run', label: 'أقصى عناصر لكل مصدر في التشغيل' },
-  { key: 'retention.items_days', label: 'الاحتفاظ بالمنشورات (أيام)' }
+  { key: 'retention.window_hours', label: 'نافذة التشغيل والاحتفاظ (ساعات)' }
 ];
 
 export default function SettingsPage() {

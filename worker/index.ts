@@ -5,7 +5,7 @@ import { health, overview } from './api/overview';
 import { getTopic, listTopics, mergeTopics, patchTopic, reviewClaim, splitTopic } from './api/topics';
 import { createSource, listSources, patchSource, runAllSources, runSource } from './api/sources';
 import { createLocation, deleteLocation, listLocations, patchLocation } from './api/locations';
-import { accountsMap, contentLab, createReport, getReport, getSettings, listAlerts, listClaims, listItems, listReports, patchAlert, patchSettings } from './api/library';
+import { accountsMap, contentLab, createReport, getReport, getSettings, listAlerts, listClaims, listItems, listReports, patchAlert, patchSettings, runMaintenance } from './api/library';
 import { login, logout, me } from './api/auth';
 import { runIngestion } from './collectors/runner';
 import { cairoDateString, cairoHour } from './lib/time';
@@ -51,7 +51,8 @@ const ROUTES: Route[] = [
   { method: 'POST', pattern: /^\/api\/reports$/, handler: createReport },
   { method: 'GET', pattern: /^\/api\/reports\/(?<id>\d+)$/, handler: getReport },
   { method: 'GET', pattern: /^\/api\/settings$/, handler: getSettings },
-  { method: 'PATCH', pattern: /^\/api\/settings$/, handler: patchSettings }
+  { method: 'PATCH', pattern: /^\/api\/settings$/, handler: patchSettings },
+  { method: 'POST', pattern: /^\/api\/maintenance\/prune$/, handler: runMaintenance }
 ];
 
 async function handle(request: Request, env: Env): Promise<Response> {

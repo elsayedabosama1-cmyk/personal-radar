@@ -5,12 +5,13 @@ import { collectHtml } from './html';
 import { collectYoutube } from './youtube';
 import { collectTelegram } from './telegram';
 import { canonicalUrl, sha256Hex, truncate } from '../lib/text';
-import { nowIso, daysAgoIso } from '../lib/time';
+import { nowIso } from '../lib/time';
 import { classifyCategory, loadLocations, matchLocations, prepareLocations, resolveGeoScope } from '../analysis/geo';
 import { assignPendingItems } from '../analysis/cluster';
 import { readTrendSettings, refreshTrend } from '../analysis/trend';
 import { evaluateAlerts } from '../analysis/alerts';
 import { refreshTopicInsights } from '../analysis/insights';
+import { pruneOldData, readRetention, cutoffIso } from '../analysis/retention';
 
 export interface IngestSummary {
   startedAt: string;
@@ -53,12 +54,15 @@ function isDue(source: SourceRow, force: boolean): boolean {
   return Date.now() >= next;
 }
 
-export async function storeItems(env: Env, source: SourceRow, rawItems: RawItem[], maxItems: number): Promise<number> {
+export async function storeItems(env: Env, source: SourceRow, rawItems: RawItem[], maxItems: number, windowHours = 48): Promise<number> {
   const locations = prepareLocations(await loadLocations(env.DB));
+  const cutoff = cutoffIso(windowHours);
   let added = 0;
 
   for (const raw of rawItems.slice(0, maxItems)) {
     if (!raw.url || !raw.title) continue;
+    // نافذة الرصد: نتجاهل أي منشور أقدم من النافذة المضبوطة (افتراضيًا ٤٨ ساعة).
+    if (raw.publishedAt && raw.publishedAt < cutoff) continue;
     const canonical = canonicalUrl(raw.url);
     const contentHash = await sha256Hex(`${canonical}|${raw.title}`);
     const titleHash = await sha256Hex(raw.title.toLowerCase());
@@ -108,6 +112,7 @@ export async function runIngestion(env: Env, options: { sourceId?: number; force
   const startedAt = nowIso();
   const settings = await getSettings(env);
   const maxItems = Number(settings.get('sources.max_items_per_run') ?? '40');
+  const retention = readRetention(settings);
 
   const sourcesQuery = options.sourceId
     ? env.DB.prepare('SELECT * FROM sources WHERE id = ?').bind(options.sourceId)
@@ -140,7 +145,7 @@ export async function runIngestion(env: Env, options: { sourceId?: number; force
 
     try {
       const result = await collector(source, env);
-      const added = await storeItems(env, source, result.items, maxItems);
+      const added = await storeItems(env, source, result.items, maxItems, retention.windowHours);
       itemsFound += result.items.length;
       itemsNew += added;
       perSource.push({ key: source.key, status: 'ok', found: result.items.length, added });
@@ -203,14 +208,4 @@ export async function runIngestion(env: Env, options: { sourceId?: number; force
     alertsCreated,
     perSource
   };
-}
-
-export async function pruneOldData(env: Env, settings: Map<string, string>): Promise<void> {
-  const itemDays = Number(settings.get('retention.items_days') ?? '120');
-  const runDays = Number(settings.get('retention.runs_days') ?? '30');
-  const itemCutoff = daysAgoIso(itemDays);
-  const runCutoff = daysAgoIso(runDays);
-  await env.DB.prepare('DELETE FROM collected_items WHERE COALESCE(published_at, collected_at) < ? AND topic_id IS NULL').bind(itemCutoff).run();
-  await env.DB.prepare('DELETE FROM collection_runs WHERE started_at < ?').bind(runCutoff).run();
-  await env.DB.prepare("DELETE FROM login_attempts WHERE at < ?").bind(daysAgoIso(7)).run();
 }

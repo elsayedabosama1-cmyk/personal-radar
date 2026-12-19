@@ -2,6 +2,7 @@ import type { Ctx } from '../env';
 import { fail, intParam, json, readJson, strParam } from '../lib/http';
 import { nowIso } from '../lib/time';
 import { generateReport, type ReportKind } from '../analysis/reports';
+import { pruneOldData } from '../analysis/retention';
 
 export async function listItems(ctx: Ctx): Promise<Response> {
   const limit = intParam(ctx.url, 'limit', 40, 1, 100);
@@ -141,4 +142,12 @@ export async function patchSettings(ctx: Ctx): Promise<Response> {
       .run();
   }
   return json({ ok: true });
+}
+
+export async function runMaintenance(ctx: Ctx): Promise<Response> {
+  const body = await readJson<{ dryRun?: boolean }>(ctx.req);
+  const settings = await ctx.env.DB.prepare('SELECT key, value FROM user_settings').all<{ key: string; value: string }>();
+  const map = new Map((settings.results ?? []).map((row) => [row.key, row.value]));
+  const result = await pruneOldData(ctx.env, map, { dryRun: body?.dryRun ?? true });
+  return json(result);
 }
