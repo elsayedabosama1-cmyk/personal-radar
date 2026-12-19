@@ -11,7 +11,7 @@ interface HealthResponse {
   ok: boolean;
   database: string;
   auth_configured: boolean;
-  youtube_configured: boolean;
+  youtube_mode: string;
   telegram_configured: boolean;
   ai_enabled: boolean;
   paid_services_enabled: boolean;
@@ -90,8 +90,8 @@ export default function SettingsPage() {
             <div className="list" style={{ fontSize: 13 }}>
               <div>قاعدة D1: {health.database === 'connected' ? 'متصلة' : 'خطأ'}</div>
               <div>تسجيل الدخول: {health.auth_configured ? 'مُعد' : 'غير مُعد'}</div>
-              <div>مفتاح YouTube: {health.youtube_configured ? 'موجود' : 'غير موجود (خلاصات القنوات تعمل بدونه)'}</div>
-              <div>تليجرام: {health.telegram_configured ? 'مُعد' : 'غير مُعد'}</div>
+              <div>يوتيوب: {health.youtube_mode === 'public_rss_and_search_page' ? 'بدون API — خلاصات قنوات + صفحة بحث عامة' : health.youtube_mode}</div>
+              <div>إشعارات المتصفح: تُدار من زر الشريط الجانبي</div>
               <div>الذكاء الاصطناعي: {health.ai_enabled ? 'مفعّل' : 'معطّل'}</div>
               <div>الخدمات المدفوعة: {health.paid_services_enabled ? 'مفعّلة' : 'معطّلة'}</div>
             </div>

@@ -85,9 +85,10 @@ export function findBestTopic(profile: Profile, topics: TopicAggregate[], window
 
     const sharedKeywords = profile.keywords.filter((k) => topicKeywords.has(k));
     const sharedLocations = profile.locationIds.filter((id) => topicLocations.has(id));
-    // المرساة: مكان مشترك، أو ثلاث كلمات مفتاحية مشتركة على الأقل.
-    // التشابه النصي وحده لا يكفي للدمج.
-    const anchor = sharedLocations.length > 0 || sharedKeywords.length >= 3;
+    const titleSimilarity = jaccard(profile.tokens, new Set(uniqueTokens(topic.title)));
+    // المرساة: مكان مشترك، أو تشابه عنوان قوي (نفس صياغة الخبر عبر مصادر مختلفة)،
+    // أو ثلاث كلمات مفتاحية مشتركة. التشابه النصي الضعيف وحده لا يكفي.
+    const anchor = sharedLocations.length > 0 || titleSimilarity >= 0.55 || sharedKeywords.length >= 3;
     if (!anchor) continue;
 
     const kwScore = jaccard(profile.tokens, topicKeywords);

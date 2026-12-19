@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { useApi } from '../lib/useApi';
 import type { Overview } from '../lib/types';
@@ -5,7 +6,13 @@ import { Badge, Empty, ErrorBox, Loading, Stat, TopicCard } from '../components/
 import { STATUS_LABELS, formatDateTime, relativeTime } from '../lib/format';
 
 export default function RadarPage() {
-  const { data, loading, error } = useApi<Overview>('/api/overview');
+  const { data, loading, error, reload } = useApi<Overview>('/api/overview');
+
+  // تحديث تلقائي كل ٦٠ ثانية (تحديثات مجدولة تلقائيًا).
+  useEffect(() => {
+    const timer = window.setInterval(reload, 60_000);
+    return () => window.clearInterval(timer);
+  }, [reload]);
 
   if (loading) return <Loading />;
   if (error) return <ErrorBox message={error} />;
@@ -19,7 +26,7 @@ export default function RadarPage() {
         <div>
           <h1>الرادار الرئيسي</h1>
           <div className="sub">
-            آخر تحديث للبيانات: {formatDateTime(data.generated_at)} — آخر منشور مُرصد: {relativeTime(counts.last_item_at)}
+            آخر تحديث للبيانات: {formatDateTime(data.generated_at)} — آخر منشور مُرصد: {relativeTime(counts.last_item_at)} — تحديث تلقائي كل ٦٠ ثانية
           </div>
         </div>
         <div className="toolbar" style={{ marginBottom: 0 }}>

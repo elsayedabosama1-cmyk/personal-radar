@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { NavLink, Route, Routes } from 'react-router-dom';
 import { api } from './lib/api';
+import { notificationSupport, notifyNewAlerts, requestNotificationPermission, type AlertLike } from './lib/notifications';
 import RadarPage from './pages/RadarPage';
 import MahallaPage from './pages/MahallaPage';
 import TopicsPage from './pages/TopicsPage';
@@ -43,6 +44,44 @@ export default function App() {
 
   useEffect(check, []);
 
+  const [notifyState, setNotifyState] = useState<'unknown' | 'enabled' | 'denied' | 'unsupported'>('unknown');
+
+  useEffect(() => {
+    const support = notificationSupport();
+    if (support !== 'supported') {
+      setNotifyState(support === 'denied' ? 'denied' : 'unsupported');
+      return;
+    }
+    setNotifyState(Notification.permission === 'granted' ? 'enabled' : 'unknown');
+  }, []);
+
+  // تحديث دوري للتنبيهات وإشعار محلي عند وصول تنبيه جديد (أثناء فتح التطبيق).
+  useEffect(() => {
+    if (!auth.authenticated) return;
+    let cancelled = false;
+    const tick = async () => {
+      try {
+        const data = await api<{ alerts: AlertLike[] }>('/api/alerts');
+        if (!cancelled) await notifyNewAlerts(data.alerts ?? []);
+      } catch {
+        /* تجاهل أخطاء الشبكة المؤقتة */
+      }
+    };
+    tick();
+    const timer = window.setInterval(tick, 60_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [auth.authenticated]);
+
+  const enableNotifications = async () => {
+    const result = await requestNotificationPermission();
+    if (result === 'granted') setNotifyState('enabled');
+    else if (result === 'denied') setNotifyState('denied');
+    else setNotifyState('unsupported');
+  };
+
   if (auth.loading) {
     return (
       <div className="login-wrap">
@@ -76,6 +115,19 @@ export default function App() {
             </NavLink>
           ))}
         </nav>
+        <div style={{ marginTop: 16, padding: '0 8px' }}>
+          {notifyState === 'enabled' ? (
+            <span className="label">إشعارات المتصفح مفعّلة</span>
+          ) : notifyState === 'denied' ? (
+            <span className="label">الإشعارات مرفوضة من المتصفح — التنبيهات تظهر داخل التطبيق فقط</span>
+          ) : notifyState === 'unsupported' ? (
+            <span className="label">المتصفح لا يدعم الإشعارات — التنبيهات داخل التطبيق فقط</span>
+          ) : (
+            <button className="btn" onClick={enableNotifications}>
+              تفعيل إشعارات المتصفح
+            </button>
+          )}
+        </div>
       </aside>
 
       <main className="main">

@@ -17,7 +17,7 @@ export async function health(ctx: Ctx): Promise<Response> {
     database: dbOk ? 'connected' : 'error',
     database_error: dbError,
     auth_configured: Boolean(ctx.env.ADMIN_PASSWORD) || ctx.env.DEV_NO_AUTH === '1',
-    youtube_configured: Boolean(ctx.env.YOUTUBE_API_KEY),
+    youtube_mode: 'public_rss_and_search_page',
     telegram_configured: Boolean(ctx.env.TELEGRAM_BOT_TOKEN && ctx.env.TELEGRAM_CHAT_ID),
     ai_enabled: ctx.env.AI_ENABLED === '1',
     paid_services_enabled: ctx.env.PAID_SERVICES_ENABLED === '1',

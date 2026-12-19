@@ -81,14 +81,23 @@ export default function ReportsPage() {
         </div>
 
         <div className="card">
-          <h2>معاينة التقرير</h2>
-          {openId === null ? (
-            <Empty text="اختر تقريرًا أو ولّد تقريرًا جديدًا." />
-          ) : body ? (
-            <pre style={{ whiteSpace: 'pre-wrap', fontFamily: 'inherit', fontSize: 12.5, lineHeight: 1.9, margin: 0 }}>{body}</pre>
-          ) : (
-            <Loading label="جارٍ تحميل التقرير…" />
-          )}
+          <div className="row" style={{ alignItems: 'center', marginBottom: 8 }}>
+            <h2 style={{ margin: 0 }}>معاينة التقرير</h2>
+            {openId !== null && body ? (
+              <button className="btn" onClick={() => window.print()}>
+                تنزيل PDF
+              </button>
+            ) : null}
+          </div>
+          <div className="report-print" id="report-print">
+            {openId === null ? (
+              <Empty text="اختر تقريرًا أو ولّد تقريرًا جديدًا." />
+            ) : body ? (
+              <pre style={{ whiteSpace: 'pre-wrap', fontFamily: 'inherit', fontSize: 12.5, lineHeight: 1.9, margin: 0 }}>{body}</pre>
+            ) : (
+              <Loading label="جارٍ تحميل التقرير…" />
+            )}
+          </div>
         </div>
       </div>
 

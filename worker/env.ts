@@ -6,7 +6,6 @@ export interface Env {
   ADMIN_PASSWORD?: string;
   SESSION_SECRET?: string;
   DEV_NO_AUTH?: string;
-  YOUTUBE_API_KEY?: string;
   TELEGRAM_BOT_TOKEN?: string;
   TELEGRAM_CHAT_ID?: string;
   AI_ENABLED?: string;

@@ -25,7 +25,7 @@ Cloudflare D1 (SQLite)
 2. لكل مصدر: صف في `collection_runs` بحالة `running`، ثم الجامع المناسب حسب `platform`:
    - `rss` → `parseFeed` (يدعم RSS 2.0 وRDF وAtom، ويُنظّف HTML).
    - `website` → `extractLinks` من الصفحة العامة وفق `config_json.linkPattern`.
-   - `youtube` → خلاصة القناة (Atom) بدون مفتاح، أو `search.list` عند وجود `YOUTUBE_API_KEY`.
+   - `youtube` → خلاصة القناة (Atom) أو صفحة نتائج البحث العامة، **بدون أي API أو مفتاح**.
    - `telegram` → معاينة `t.me/s/<channel>` العامة فقط.
 3. `storeItems` يحسب `canonical_url` (بحذف معاملات التتبع)، و`content_hash`، ويطابق المواقع، ويصنّف الموضوع، ثم `INSERT OR IGNORE` (منع التكرار على مستوى `(canonical_url, content_hash)`).
 4. نجاح المصدر يحدّث `last_success_at` ويصفّر العدّاد؛ الفشل يزيد `consecutive_failures` ويحوّل الحالة إلى `error` بعد 3 مرات، ويُسجَّل الخطأ نصًا في `sources.last_error` و`collection_runs.error`.
@@ -71,6 +71,9 @@ Cloudflare D1 (SQLite)
 - كل صفحة تستخدم `useApi` (حالة تحميل/خطأ/فراغ) وتقرأ من API فقط.
 - RTL كامل، تصميم داكن، متجاوب عند 1080/820 بكسل.
 - PWA عبر `vite-plugin-pwa` (manifest + service worker + تثبيت + تخزين مؤقت للقراءة فقط لبعض مسارات API).
+- إشعارات: `Notification API` + `registration.showNotification` عند الدعم، مع بديل نصي داخل الشريط الجانبي عند عدم الدعم.
+- التقارير: عرض داخل التطبيق + تنزيل PDF عبر طباعة المتصفح (CSS خاص بالطباعة).
+- الرادار الرئيسي يحدّث نفسه كل ٦٠ ثانية، وتُفحص التنبيهات الجديدة كل دقيقة لإظهار إشعار.
 
 ## الأمان
 
