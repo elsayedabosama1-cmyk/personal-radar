@@ -10,7 +10,7 @@
 > | Cron Trigger | `*/30 * * * *` | مفعّل |
 > | السر المستخدم | `ADMIN_PASSWORD` | مضبوط كـCloudflare Secret؛ `SESSION_SECRET` غير مستخدم في الكود الحالي |
 >
-> `/api/health` يرد فعلًا: `database: connected`، `auth_configured: true`، `youtube_mode: public_rss_and_search_page`.
+> `/api/health` يرد: `database: connected` و`schema_ready: true` و`readiness: ready` بعد تطبيق الترحيلات الستة وبذور نافذة الاحتفاظ. قبل ذلك يرجع HTTP 503 مع `readiness: migrations_required` حتى لا يُعرض التطبيق كجاهز بقاعدة بلا جداول.
 >
 > **الخطوة المتبقية:** تطبيق الـmigrations على القاعدة البعيدة موقوف لأن الحساب استهلك حد الكتابة اليومي في خطة D1 المجانية (`code: 7500`). يُعاد بعد 00:00 UTC. حتى ذلك الحين القاعدة بلا جداول، وأي شاشة تعتمد على البيانات سترجع خطأ.
 >
@@ -90,7 +90,7 @@ npx wrangler pages deploy dist --project-name personal-radar
 
 ## 6) التحقق بعد النشر
 
-1. `GET /api/health` → `database: connected`.
+1. `GET /api/health` → HTTP 200 و`database: connected` و`schema_ready: true` و`readiness: ready`.
 2. تسجيل الدخول بكلمة المرور.
 3. **المصادر** → «تشغيل كل المصادر الآن» → يجب أن تظهر نتائج لكل مصدر.
 4. **الرادار الرئيسي** → عدادات غير صفرية.
