@@ -8,11 +8,13 @@ import { canonicalUrl, sha256Hex, truncate , unwrapRedirectUrl } from '../lib/te
 import { nowIso , sanitizePublishedAt } from '../lib/time';
 import { classifyCategory, loadLocations, matchLocations, prepareLocations, resolveGeoScope } from '../analysis/geo';
 import { assignPendingItems } from '../analysis/cluster';
-import { loadLastSnapshotTimes, readTrendSettings, refreshTrend } from '../analysis/trend';
+import { loadLastSnapshotTimes, readTrendSettings, refreshTrend, type TrendResult } from '../analysis/trend';
 import { evaluateAlerts } from '../analysis/alerts';
-import { refreshTopicInsights } from '../analysis/insights';
+import { computeTopicInsights } from '../analysis/insights';
 import { pruneOldData, cutoffIso } from '../analysis/retention';
 import { isBlockedUrl, loadBlockedDomains } from '../lib/blocklist';
+import { instrumentEnv, metricsEnabled, metricsLogLine, setPhase, startMetrics } from '../lib/db-metrics';
+import { currentCycleWrites, readWriteBudget, recordWriteUsage } from '../lib/write-budget';
 
 export interface IngestSummary {
   startedAt: string;
@@ -114,8 +116,18 @@ export async function storeItems(env: Env, source: SourceRow, rawItems: RawItem[
   return added;
 }
 
-export async function runIngestion(env: Env, options: { sourceId?: number; force?: boolean } = {}): Promise<IngestSummary> {
+export async function runIngestion(envInput: Env, options: { sourceId?: number; force?: boolean } = {}): Promise<IngestSummary> {
   const startedAt = nowIso();
+  // كل استعلام في الدورة بيتعدّ (صفوف كتابة/قراءة) من غير أي كتابة إضافية،
+  // والحصيلة اليومية بتتحفظ في صف إعدادات واحد في آخر الدورة.
+  const env = instrumentEnv(envInput);
+  startMetrics();
+  setPhase('settings');
+  const budget = await readWriteBudget(env);
+  const lean = budget.lean;
+  if (lean) {
+    console.warn(`write-budget: وضع خفيف — استُهلك ${budget.used} من ${budget.limit} صف اليوم؛ الرصد مستمر والتحليل المؤجَّل متوقف`);
+  }
   const settings = await getSettings(env);
   const maxItems = Number(settings.get('sources.max_items_per_run') ?? '40');
   // حد الطلبات الفرعية لكل تنفيذ Worker (٥٠ في الخطة المجانية) يفرض عدم تشغيل كل المصادر في دورة واحدة.
@@ -163,6 +175,7 @@ export async function runIngestion(env: Env, options: { sourceId?: number; force
     }
 
     if (ran > 0) await new Promise((resolve) => setTimeout(resolve, 1500));
+    setPhase('sources');
     const run = await env.DB.prepare('INSERT INTO collection_runs (source_id, started_at, status) VALUES (?, ?, ?)')
       .bind(source.id, nowIso(), 'running')
       .run();
@@ -170,7 +183,9 @@ export async function runIngestion(env: Env, options: { sourceId?: number; force
     ran += 1;
 
     try {
+      setPhase('fetch');
       const result = await collector(source, env);
+      setPhase('store');
       const added = await storeItems(env, source, result.items, maxItems, ingestWindowHours);
       itemsFound += result.items.length;
       itemsNew += added;
@@ -203,6 +218,7 @@ export async function runIngestion(env: Env, options: { sourceId?: number; force
     }
   }
 
+  setPhase('cluster');
   const assign = await assignPendingItems(env, {
     threshold: Number(settings.get('cluster.similarity_threshold') ?? '0.42'),
     windowHours: Number(settings.get('cluster.window_hours') ?? '72')
@@ -218,18 +234,55 @@ export async function runIngestion(env: Env, options: { sourceId?: number; force
   const touchedIds = (touched.results ?? []).map((row) => row.topic_id);
   // لقطة الترند مرة كل فترة (افتراضيًا ساعة) بدل كل دورة: الحد اليومي للكتابة
   // في D1 على مستوى الحساب كله، واللقطات كانت أكبر بند متكرر فيه.
+  setPhase('trend');
   const snapshotIntervalMinutes = Number(settings.get('trend.snapshot_interval_minutes') ?? '60');
   const lastSnapshots = await loadLastSnapshotTimes(env, touchedIds);
+  const claimIntervalHours = Number(settings.get('claims.extract_interval_hours') ?? '6');
+  const trendByTopic = new Map<number, TrendResult>();
   for (const topicId of touchedIds) {
-    await refreshTrend(env, topicId, trendCfg, {
+    const trend = await refreshTrend(env, topicId, trendCfg, {
       lastSnapshotAt: lastSnapshots.get(topicId) ?? null,
-      snapshotIntervalMinutes
+      snapshotIntervalMinutes,
+      writeTopic: false,
+      skipSnapshots: lean
     });
+    if (trend) trendByTopic.set(topicId, trend);
   }
-  if (touchedIds.length > 0) await refreshTopicInsights(env, touchedIds);
+  setPhase('insights');
+  for (const topicId of touchedIds) {
+    const trend = trendByTopic.get(topicId);
+    const insights = lean ? null : await computeTopicInsights(env, topicId, { claimIntervalHours });
+    if (!trend && !insights) continue;
+    // كتابة واحدة لكل قضية في الدورة: درجة الترند + اتجاه النقاش + الملخص + الثقة.
+    if (trend && insights) {
+      await env.DB.prepare(
+        'UPDATE topics SET trend_score = ?, trend_state = ?, sentiment_label = ?, sentiment_score = ?, confidence = ?, summary = ?, updated_at = ? WHERE id = ?'
+      )
+        .bind(trend.score, trend.state, insights.label, insights.score, insights.confidence, insights.summary, nowIso(), topicId)
+        .run();
+    } else if (trend) {
+      await env.DB.prepare('UPDATE topics SET trend_score = ?, trend_state = ?, updated_at = ? WHERE id = ?')
+        .bind(trend.score, trend.state, nowIso(), topicId)
+        .run();
+    } else if (insights) {
+      await env.DB.prepare(
+        'UPDATE topics SET sentiment_label = ?, sentiment_score = ?, confidence = ?, summary = ?, updated_at = ? WHERE id = ?'
+      )
+        .bind(insights.label, insights.score, insights.confidence, insights.summary, nowIso(), topicId)
+        .run();
+    }
+  }
 
+  setPhase('alerts');
   const alertsCreated = await evaluateAlerts(env, settings);
+  setPhase('prune');
   await pruneOldData(env, settings);
+
+  setPhase('budget');
+  const cycleWrites = currentCycleWrites();
+  const dayTotal = await recordWriteUsage(envInput, cycleWrites);
+  if (metricsEnabled(env)) console.log(metricsLogLine());
+  if (dayTotal >= 0) console.log(`write-budget: الدورة كتبت ${cycleWrites} صف؛ إجمالي اليوم ${dayTotal} من ${budget.limit}`);
 
   return {
     startedAt,

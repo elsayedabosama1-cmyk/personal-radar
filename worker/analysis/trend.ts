@@ -119,15 +119,19 @@ export async function computeTrend(env: Env, topicId: number, cfg: TrendSettings
 /** آخر لقطة لكل قضية، تُقرأ مرة واحدة في الدورة بدل استعلام لكل قضية. */
 export async function loadLastSnapshotTimes(env: Env, topicIds: number[]): Promise<Map<number, string>> {
   const out = new Map<number, string>();
-  if (topicIds.length === 0) return out;
-  const placeholders = topicIds.map(() => '?').join(',');
-  const rows = await env.DB.prepare(
-    `SELECT topic_id, MAX(captured_at) AS captured_at FROM trend_snapshots WHERE topic_id IN (${placeholders}) GROUP BY topic_id`
-  )
-    .bind(...topicIds)
-    .all<{ topic_id: number; captured_at: string }>();
-  for (const row of rows.results ?? []) {
-    if (row.captured_at) out.set(row.topic_id, row.captured_at);
+  // D1 بيحدّ عدد المتغيرات في الاستعلام الواحد بـ١٠٠، فبنقسّم القائمة.
+  const chunkSize = 50;
+  for (let start = 0; start < topicIds.length; start += chunkSize) {
+    const chunk = topicIds.slice(start, start + chunkSize);
+    const placeholders = chunk.map(() => '?').join(',');
+    const rows = await env.DB.prepare(
+      `SELECT topic_id, MAX(captured_at) AS captured_at FROM trend_snapshots WHERE topic_id IN (${placeholders}) GROUP BY topic_id`
+    )
+      .bind(...chunk)
+      .all<{ topic_id: number; captured_at: string }>();
+    for (const row of rows.results ?? []) {
+      if (row.captured_at) out.set(row.topic_id, row.captured_at);
+    }
   }
   return out;
 }
@@ -136,7 +140,7 @@ export async function refreshTrend(
   env: Env,
   topicId: number,
   cfg: TrendSettings,
-  opts: { lastSnapshotAt?: string | null; snapshotIntervalMinutes?: number } = {}
+  opts: { lastSnapshotAt?: string | null; snapshotIntervalMinutes?: number; writeTopic?: boolean; skipSnapshots?: boolean } = {}
 ): Promise<TrendResult | null> {
   const result = await computeTrend(env, topicId, cfg);
   if (!result) return null;
@@ -149,7 +153,7 @@ export async function refreshTrend(
     const ageMinutes = (Date.now() - new Date(opts.lastSnapshotAt).getTime()) / 60_000;
     writeSnapshot = !Number.isFinite(ageMinutes) || ageMinutes >= intervalMinutes;
   }
-  if (writeSnapshot) await env.DB.prepare(
+  if (writeSnapshot && !opts.skipSnapshots) await env.DB.prepare(
     `INSERT INTO trend_snapshots (topic_id, captured_at, window_hours, signal_count, prev_signal_count, source_count,
       velocity, acceleration, engagement_total, geo_relevance, score, state, components_json)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
@@ -171,9 +175,13 @@ export async function refreshTrend(
     )
       .run();
 
-  await env.DB.prepare('UPDATE topics SET trend_score = ?, trend_state = ?, updated_at = ? WHERE id = ?')
-    .bind(result.score, result.state, nowIso(), topicId)
-    .run();
+  // الكاتب ممكن يكون المستدعي: بيجمع درجة الترند مع اتجاه النقاش والملخص في
+  // كتابة واحدة على صف القضية بدل كتابتين.
+  if (opts.writeTopic !== false) {
+    await env.DB.prepare('UPDATE topics SET trend_score = ?, trend_state = ?, updated_at = ? WHERE id = ?')
+      .bind(result.score, result.state, nowIso(), topicId)
+      .run();
+  }
   return result;
 }
 

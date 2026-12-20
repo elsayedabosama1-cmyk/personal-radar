@@ -8,6 +8,7 @@ import { runIngestion } from './collectors/runner';
 import { cairoDateString, cairoHour } from './lib/time';
 import { generateReport } from './analysis/reports';
 
+
 async function handle(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
   // Preflight لنفس الأصل فقط: بلا Access-Control-Allow-Origin فلا متصفح من أصل آخر يكمل الطلب.
@@ -83,7 +84,13 @@ async function handle(request: Request, env: Env): Promise<Response> {
 }
 
 async function runScheduled(env: Env): Promise<void> {
-  await runIngestion(env, { force: false });
+  // الدورة نفسها مسؤولة عن عدّ صفوف الكتابة وحفظ الميزانية؛ فشلها ما يمنعش
+  // التقارير ولا الدورة الجاية.
+  try {
+    await runIngestion(env, { force: false });
+  } catch (error) {
+    console.error('ingest failed', (error as Error).message);
+  }
 
   const hour = cairoHour();
   const today = cairoDateString();

@@ -165,7 +165,7 @@ export async function assignPendingItems(
   // تحديثات القضية بتتجمّع هنا وتتكتب مرة واحدة لكل قضية في آخر الدورة.
   // قبل كده كان كل خبر بيكتب UPDATE على نفس صف القضية، والقضية الواحدة كانت
   // بتتكتب عليها ٤–٥ مرات في الدورة الواحدة (كلمات مفتاحية، عدّادات، اتجاه، ملخص).
-  const pendingUpdates = new Map<number, { keywords: Set<string> | null; activity: string; geoScope: string | null; category: string | null; locationId: number | null }>();
+  const pendingUpdates = new Map<number, { keywords: Set<string> | null; activity: string; geoScope: string | null; category: string | null; locationId: number | null; createdHere: boolean; extraAttaches: number }>();
   let created = 0;
   let attached = 0;
 
@@ -188,8 +188,11 @@ export async function assignPendingItems(
         activity,
         geoScope: null as string | null,
         category: null as string | null,
-        locationId: null as number | null
+        locationId: null as number | null,
+        createdHere: false,
+        extraAttaches: 0
       };
+      if (pending.createdHere) pending.extraAttaches += 1;
       for (const kw of profile.keywords) pending.keywords?.add(kw);
       if (activity > pending.activity) pending.activity = activity;
       pending.geoScope = pending.geoScope ?? profile.geoScope;
@@ -230,7 +233,15 @@ export async function assignPendingItems(
     await env.DB.prepare("UPDATE collected_items SET topic_id = ?, processing_status = 'assigned', updated_at = ? WHERE id = ?")
       .bind(newId, nowIso(), item.id)
       .run();
-    pendingUpdates.set(newId, { keywords: null, activity, geoScope: profile.geoScope, category: profile.category, locationId: locations[0]?.id ?? null });
+    pendingUpdates.set(newId, {
+      keywords: null,
+      activity,
+      geoScope: profile.geoScope,
+      category: profile.category,
+      locationId: locations[0]?.id ?? null,
+      createdHere: true,
+      extraAttaches: 0
+    });
     topics.push({
       id: newId,
       title: buildTopicTitle(item),
@@ -246,6 +257,9 @@ export async function assignPendingItems(
 
   for (const topicId of touched) {
     const meta = pendingUpdates.get(topicId);
+    // قضية اتولدت في الدورة دي ومعاها منشور واحد: الأرقام اللي في INSERT صح
+    // بالفعل، فأي UPDATE هنا كتابة صف مش متغيّر.
+    if (meta?.createdHere && meta.extraAttaches === 0) continue;
     await env.DB.prepare(
       `UPDATE topics SET
          last_activity_at = CASE WHEN ? > last_activity_at THEN ? ELSE last_activity_at END,
