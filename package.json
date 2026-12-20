@@ -13,7 +13,10 @@
     "db:migrate:remote": "wrangler d1 migrations apply personal-radar-db --remote",
     "icons": "node scripts/make-icons.mjs",
     "deploy:api": "wrangler deploy",
-    "deploy:web": "wrangler pages deploy dist --project-name personal-radar"
+    "deploy:web": "wrangler pages deploy dist --project-name personal-radar",
+    "test:integration": "node scripts/integration.mjs",
+    "test:e2e": "node scripts/e2e.mjs",
+    "test:all": "npm run typecheck && npm test && npm run build && npm run test:integration && npm run test:e2e"
   },
   "keywords": [],
   "author": "",

@@ -16,8 +16,39 @@ export function Empty({ text }: { text: string }) {
   return <div className="empty">{text}</div>;
 }
 
-export function ErrorBox({ message }: { message: string }) {
-  return <div className="error-box">تعذّر تحميل البيانات: {message}</div>;
+export function ErrorBox({ message, onRetry }: { message: string; onRetry?: () => void }) {
+  return (
+    <div className="error-box" role="alert">
+      <span>تعذّر تحميل البيانات: {message}</span>
+      {onRetry ? (
+        <button type="button" className="btn" style={{ marginTop: 8 }} onClick={onRetry}>
+          إعادة المحاولة
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+/** نتيجة إجراء يقوم به المستخدم: نجاح أو فشل صريح، مع إمكانية الإغلاق. */
+export function Notice({
+  tone = 'ok',
+  children,
+  onClose
+}: {
+  tone?: 'ok' | 'err' | 'info';
+  children: ReactNode;
+  onClose?: () => void;
+}) {
+  return (
+    <div className={`notice ${tone}`} role={tone === 'err' ? 'alert' : 'status'} aria-live="polite">
+      <span>{children}</span>
+      {onClose ? (
+        <button type="button" className="notice-close" onClick={onClose} aria-label="إغلاق التنبيه">
+          ×
+        </button>
+      ) : null}
+    </div>
+  );
 }
 
 export function Badge({ tone = 'low', children }: { tone?: 'low' | 'mid' | 'high' | 'ok' | 'warn' | 'err'; children: ReactNode }) {

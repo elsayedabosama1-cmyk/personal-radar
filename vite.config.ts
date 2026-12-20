@@ -30,13 +30,9 @@ export default defineConfig({
         globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
         navigateFallback: '/index.html',
         navigateFallbackDenylist: [/^\/api\//],
-        runtimeCaching: [
-          {
-            urlPattern: /\/api\/(overview|topics|sources|locations|reports)(\?.*)?$/,
-            handler: 'NetworkFirst',
-            options: { cacheName: 'pr-api', networkTimeoutSeconds: 6, expiration: { maxEntries: 60, maxAgeSeconds: 900 } }
-          }
-        ]
+        cleanupOutdatedCaches: true,
+        // لا تُخزَّن ردود الـAPI في الـcache: بيانات مصادَق عليها وقد تتغير أو تخص جلسة سابقة.
+        runtimeCaching: []
       }
     })
   ],

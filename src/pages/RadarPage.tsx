@@ -6,7 +6,7 @@ import { Badge, Empty, ErrorBox, Loading, Stat, TopicCard } from '../components/
 import { STATUS_LABELS, formatDateTime, relativeTime } from '../lib/format';
 
 export default function RadarPage() {
-  const { data, loading, error, reload } = useApi<Overview>('/api/overview');
+  const { data, loading, refreshing, error, reload } = useApi<Overview>('/api/overview');
 
   // تحديث تلقائي كل ٦٠ ثانية (تحديثات مجدولة تلقائيًا).
   useEffect(() => {
@@ -14,8 +14,8 @@ export default function RadarPage() {
     return () => window.clearInterval(timer);
   }, [reload]);
 
-  if (loading) return <Loading />;
-  if (error) return <ErrorBox message={error} />;
+  if (loading && !data) return <Loading />;
+  if (error && !data) return <ErrorBox message={error} onRetry={reload} />;
   if (!data) return <Empty text="لا توجد بيانات بعد." />;
 
   const { counts } = data;
@@ -30,10 +30,14 @@ export default function RadarPage() {
           </div>
         </div>
         <div className="toolbar" style={{ marginBottom: 0 }}>
+          {refreshing ? <span className="label"><span className="spinner" aria-hidden="true" /> جارٍ التحديث…</span> : null}
+          <button className="btn" onClick={reload} disabled={refreshing}>تحديث الآن</button>
           <Link className="btn" to="/topics">كل القضايا</Link>
           <Link className="btn" to="/sources">حالة المصادر</Link>
         </div>
       </div>
+
+      {error && data ? <div className="error-box">تعذّر تحديث البيانات: {error} — المعروض هو آخر نسخة ناجحة.</div> : null}
 
       <div className="grid cols-4">
         <Stat label="قضايا مفتوحة" value={counts.topics} hint={`${counts.mahalla_topics} داخل المحلة`} />

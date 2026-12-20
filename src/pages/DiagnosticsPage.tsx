@@ -43,10 +43,10 @@ interface DiagnosticsResponse {
 }
 
 export default function DiagnosticsPage() {
-  const { data, loading, error } = useApi<DiagnosticsResponse>('/api/diagnostics');
+  const { data, loading, error, reload } = useApi<DiagnosticsResponse>('/api/diagnostics');
 
   if (loading) return <Loading />;
-  if (error) return <ErrorBox message={error} />;
+  if (error) return <ErrorBox message={error} onRetry={reload} />;
 
   const overall = data?.coverage.overall;
   const errors = data?.errors;
@@ -60,6 +60,9 @@ export default function DiagnosticsPage() {
             سبب توقف كل مصدر، وآخر اتصال ناجح بكل منصة، ونوع الوصول المتاح، ونسبة التغطية الفعلية خلال {data?.window_hours ?? 48} ساعة.
           </div>
         </div>
+        <button className="btn" onClick={reload} disabled={loading}>
+          {loading ? 'جارٍ التحديث…' : 'تحديث'}
+        </button>
       </div>
 
       <div className="grid cols-4">

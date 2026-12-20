@@ -3,6 +3,7 @@ import { fail, intParam, json, readJson, strParam } from '../lib/http';
 import { nowIso } from '../lib/time';
 import { generateReport, type ReportKind } from '../analysis/reports';
 import { pruneOldData } from '../analysis/retention';
+import { validateSettings } from '../../shared/settings-rules';
 
 export async function listItems(ctx: Ctx): Promise<Response> {
   const limit = intParam(ctx.url, 'limit', 40, 1, 100);
@@ -133,7 +134,20 @@ export async function getSettings(ctx: Ctx): Promise<Response> {
 
 export async function patchSettings(ctx: Ctx): Promise<Response> {
   const body = await readJson<{ settings?: Record<string, string> }>(ctx.req);
-  if (!body?.settings) return fail('settings مطلوبة', 400);
+  if (!body?.settings || typeof body.settings !== 'object') return fail('settings مطلوبة', 400);
+
+  const issues = validateSettings(body.settings);
+  if (issues.length > 0) {
+    return json(
+      {
+        error: `قيم غير صالحة: ${issues.map((issue) => `${issue.label} (${issue.message})`).join('، ')}`,
+        code: 'invalid_settings',
+        issues
+      },
+      400
+    );
+  }
+
   for (const [key, value] of Object.entries(body.settings)) {
     await ctx.env.DB.prepare(
       'INSERT INTO user_settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at'

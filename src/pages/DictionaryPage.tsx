@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { api } from '../lib/api';
 import { useApi } from '../lib/useApi';
 import type { Location } from '../lib/types';
-import { Badge, Empty, ErrorBox, Loading } from '../components/ui';
+import { Badge, Empty, ErrorBox, Loading, Notice } from '../components/ui';
 import { SCOPE_LABELS } from '../lib/format';
 
 interface LocationsResponse {
@@ -23,20 +23,33 @@ const KINDS: Record<string, string> = {
   governorate: 'محافظة'
 };
 
+function aliasList(raw: string | null): string[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? parsed.map((item) => String(item)) : [];
+  } catch {
+    return [];
+  }
+}
+
 export default function DictionaryPage() {
-  const { data, loading, error, reload } = useApi<LocationsResponse>('/api/locations');
+  const [showInactive, setShowInactive] = useState(false);
+  const { data, loading, error, reload } = useApi<LocationsResponse>(`/api/locations${showInactive ? '?include_inactive=1' : ''}`);
   const [name, setName] = useState('');
   const [aliases, setAliases] = useState('');
   const [kind, setKind] = useState('district');
   const [scope, setScope] = useState('mahalla');
-  const [busy, setBusy] = useState(false);
-  const [actionError, setActionError] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null);
   const [filter, setFilter] = useState('');
+  const busy = busyId !== null;
 
   const add = async (event: React.FormEvent) => {
     event.preventDefault();
-    setBusy(true);
-    setActionError(null);
+    if (busy || !name.trim()) return;
+    setBusyId('add');
+    setNotice(null);
     try {
       await api('/api/locations', {
         method: 'POST',
@@ -50,46 +63,59 @@ export default function DictionaryPage() {
           scope
         })
       });
+      setNotice({ tone: 'ok', text: `تمت إضافة «${name.trim()}» إلى القاموس.` });
       setName('');
       setAliases('');
       reload();
     } catch (err) {
-      setActionError((err as Error).message);
+      setNotice({ tone: 'err', text: (err as Error).message });
     } finally {
-      setBusy(false);
+      setBusyId(null);
     }
   };
 
   const markReviewed = async (location: Location) => {
-    setBusy(true);
+    setBusyId(`review-${location.id}`);
+    setNotice(null);
     try {
       await api(`/api/locations/${location.id}`, { method: 'PATCH', body: JSON.stringify({ needsReview: false }) });
+      setNotice({ tone: 'ok', text: `«${location.name}»: تم تسجيل المراجعة.` });
       reload();
     } catch (err) {
-      setActionError((err as Error).message);
+      setNotice({ tone: 'err', text: (err as Error).message });
     } finally {
-      setBusy(false);
+      setBusyId(null);
     }
   };
 
-  const disable = async (location: Location) => {
-    setBusy(true);
+  const setActive = async (location: Location, active: boolean) => {
+    if (!active && !window.confirm(`تعطيل «${location.name}»؟ لن يُستخدم في التصنيف الجغرافي، ويمكن تفعيله مرة أخرى.`)) return;
+    setBusyId(`active-${location.id}`);
+    setNotice(null);
     try {
-      await api(`/api/locations/${location.id}`, { method: 'DELETE' });
+      if (active) {
+        await api(`/api/locations/${location.id}`, { method: 'PATCH', body: JSON.stringify({ active: true }) });
+        setNotice({ tone: 'ok', text: `«${location.name}»: تم التفعيل.` });
+      } else {
+        await api(`/api/locations/${location.id}`, { method: 'DELETE' });
+        setNotice({ tone: 'ok', text: `«${location.name}»: تم التعطيل.` });
+      }
       reload();
     } catch (err) {
-      setActionError((err as Error).message);
+      setNotice({ tone: 'err', text: (err as Error).message });
     } finally {
-      setBusy(false);
+      setBusyId(null);
     }
   };
 
   if (loading) return <Loading />;
-  if (error) return <ErrorBox message={error} />;
+  if (error) return <ErrorBox message={error} onRetry={reload} />;
 
-  const locations = (data?.locations ?? []).filter((location) =>
-    filter ? location.name.includes(filter) || (location.aliases_json ?? '').includes(filter) : true
-  );
+  const locations = (data?.locations ?? []).filter((location) => {
+    if (!filter) return true;
+    const needle = filter.trim();
+    return location.name.includes(needle) || aliasList(location.aliases_json).some((alias) => alias.includes(needle));
+  });
   const pendingReview = (data?.locations ?? []).filter((location) => location.needs_review === 1).length;
 
   return (
@@ -103,11 +129,13 @@ export default function DictionaryPage() {
         </div>
       </div>
 
+      {notice ? <Notice tone={notice.tone} onClose={() => setNotice(null)}>{notice.text}</Notice> : null}
+
       <form className="card" onSubmit={add}>
         <h2>إضافة منطقة/منشأة</h2>
         <div className="toolbar">
-          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="الاسم" required />
-          <input value={aliases} onChange={(e) => setAliases(e.target.value)} placeholder="أسماء بديلة مفصولة بفاصلة" style={{ minWidth: 240 }} />
+          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="الاسم" aria-label="اسم المنطقة" required />
+          <input value={aliases} onChange={(e) => setAliases(e.target.value)} placeholder="أسماء بديلة مفصولة بفاصلة" aria-label="أسماء بديلة" style={{ minWidth: 240 }} />
           <select value={kind} onChange={(e) => setKind(e.target.value)} aria-label="النوع">
             {Object.entries(KINDS).map(([key, label]) => (
               <option key={key} value={key}>{label}</option>
@@ -118,18 +146,21 @@ export default function DictionaryPage() {
             <option value="gharbia">الغربية</option>
             <option value="egypt">مصر</option>
           </select>
-          <button className="btn primary" type="submit" disabled={busy || !name}>
-            إضافة
+          <button className="btn primary" type="submit" disabled={busy || !name.trim()}>
+            {busyId === 'add' ? 'جارٍ الإضافة…' : 'إضافة'}
           </button>
         </div>
-        {actionError ? <div className="error-box">{actionError}</div> : null}
         <p className="hint">
           التصنيف الجغرافي يعتمد على قرائن صريحة فقط (اسم منطقة أو منشأة). الأسماء العامة القصيرة مستبعدة من المطابقة لتقليل الأخطاء.
         </p>
       </form>
 
       <div className="toolbar">
-        <input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="بحث في القاموس…" />
+        <input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="بحث في القاموس…" aria-label="بحث في القاموس" />
+        <label className="checkbox-label">
+          <input type="checkbox" checked={showInactive} onChange={(e) => setShowInactive(e.target.checked)} />
+          إظهار المعطّلة
+        </label>
         <span className="label">الإجمالي: {data?.locations.length ?? 0}</span>
       </div>
 
@@ -145,18 +176,25 @@ export default function DictionaryPage() {
                     {location.name} <Badge>{KINDS[location.kind] ?? location.kind}</Badge>{' '}
                     <Badge>{SCOPE_LABELS[location.scope] ?? location.scope}</Badge>
                     {location.needs_review ? <Badge tone="warn">تحتاج مراجعة</Badge> : null}
+                    {location.active === 0 ? <Badge tone="err">معطّلة</Badge> : null}
                   </div>
-                  <div className="label">{location.aliases_json ?? '—'}</div>
+                  <div className="label">{aliasList(location.aliases_json).join(' · ') || '—'}</div>
                 </div>
                 <div className="toolbar" style={{ marginBottom: 0 }}>
                   {location.needs_review ? (
                     <button className="btn" onClick={() => markReviewed(location)} disabled={busy}>
-                      تمت المراجعة
+                      {busyId === `review-${location.id}` ? 'جارٍ…' : 'تمت المراجعة'}
                     </button>
                   ) : null}
-                  <button className="btn danger" onClick={() => disable(location)} disabled={busy}>
-                    تعطيل
-                  </button>
+                  {location.active === 0 ? (
+                    <button className="btn" onClick={() => setActive(location, true)} disabled={busy}>
+                      {busyId === `active-${location.id}` ? 'جارٍ…' : 'تفعيل'}
+                    </button>
+                  ) : (
+                    <button className="btn danger" onClick={() => setActive(location, false)} disabled={busy}>
+                      {busyId === `active-${location.id}` ? 'جارٍ…' : 'تعطيل'}
+                    </button>
+                  )}
                 </div>
               </div>
             ))}

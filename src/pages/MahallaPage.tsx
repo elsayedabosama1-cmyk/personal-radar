@@ -12,7 +12,7 @@ interface TopicsResponse {
 export default function MahallaPage() {
   const [category, setCategory] = useState('');
   const path = `/api/topics?scope=mahalla&limit=50${category ? `&category=${category}` : ''}`;
-  const { data, loading, error } = useApi<TopicsResponse>(path);
+  const { data, loading, error, reload } = useApi<TopicsResponse>(path);
 
   const grouped = new Map<string, Topic[]>();
   (data?.topics ?? []).forEach((topic) => {
@@ -40,11 +40,13 @@ export default function MahallaPage() {
             </option>
           ))}
         </select>
-        <span className="label">إجمالي القضايا المحلية: {data?.total ?? 0}</span>
+        <span className="label">
+          {category ? `قضايا ${categoryLabel(category)}: ${data?.total ?? 0}` : `إجمالي القضايا المحلية: ${data?.total ?? 0}`}
+        </span>
       </div>
 
       {loading ? <Loading /> : null}
-      {error ? <ErrorBox message={error} /> : null}
+      {error ? <ErrorBox message={error} onRetry={reload} /> : null}
       {!loading && !error && (data?.topics.length ?? 0) === 0 ? <Empty text="لا توجد قضايا محلية مرصودة في هذه الفترة." /> : null}
 
       {[...grouped.entries()].map(([key, topics]) => (
