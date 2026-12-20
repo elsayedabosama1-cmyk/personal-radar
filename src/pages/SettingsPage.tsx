@@ -1,47 +1,35 @@
-import { useEffect, useState } from 'react';
-import { api } from '../lib/api';
+import { useCallback, useEffect, useState } from 'react';
+import { api, apiHealth, type HealthSnapshot } from '../lib/api';
 import { useApi } from '../lib/useApi';
-import { ErrorBox, Loading } from '../components/ui';
+import { ErrorBox, Loading, Notice } from '../components/ui';
+import { SETTING_RULES, validateSettings } from '../../shared/settings-rules';
 
 interface SettingsResponse {
   settings: { key: string; value: string; updated_at: string }[];
 }
 
-interface HealthResponse {
-  ok: boolean;
-  database: string;
-  auth_configured: boolean;
-  youtube_mode: string;
-  telegram_configured: boolean;
-  ai_enabled: boolean;
-  paid_services_enabled: boolean;
-  time: string;
-}
-
-const EDITABLE = [
-  { key: 'trend.threshold_rising', label: 'حد «صاعد»' },
-  { key: 'trend.threshold_fast_growth', label: 'حد «سريع النمو»' },
-  { key: 'trend.threshold_high_activity', label: 'حد «مرتفع النشاط»' },
-  { key: 'trend.threshold_declining', label: 'حد «متراجع»' },
-  { key: 'cluster.similarity_threshold', label: 'حد تشابه تجميع القضايا' },
-  { key: 'alerts.min_score', label: 'أقل مؤشر لتنبيه قضية جديدة' },
-  { key: 'alerts.surge_delta', label: 'فرق الإشارات لتنبيه الارتفاع المفاجئ' },
-  { key: 'reports.morning_hour_cairo', label: 'ساعة التقرير الصباحي (القاهرة)' },
-  { key: 'reports.evening_hour_cairo', label: 'ساعة التقرير المسائي (القاهرة)' },
-  { key: 'sources.max_items_per_run', label: 'أقصى عناصر لكل مصدر في التشغيل' },
-  { key: 'retention.window_hours', label: 'نافذة التشغيل والاحتفاظ (ساعات)' }
-];
+const READINESS_LABELS: Record<string, string> = {
+  ready: 'جاهز',
+  migrations_required: 'مطلوب تطبيق ترحيلات قاعدة البيانات (wrangler d1 migrations apply)',
+  database_unavailable: 'قاعدة البيانات غير متاحة',
+  unreachable: 'تعذّر الوصول إلى الخادم'
+};
 
 export default function SettingsPage() {
   const { data, loading, error, reload } = useApi<SettingsResponse>('/api/settings');
-  const [health, setHealth] = useState<HealthResponse | null>(null);
+  const [health, setHealth] = useState<HealthSnapshot | null>(null);
   const [draft, setDraft] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null);
+
+  const readHealth = useCallback(async () => {
+    const snapshot = await apiHealth();
+    setHealth(snapshot);
+  }, []);
 
   useEffect(() => {
-    api<HealthResponse>('/api/health').then(setHealth).catch(() => setHealth(null));
-  }, []);
+    readHealth();
+  }, [readHealth]);
 
   useEffect(() => {
     if (!data) return;
@@ -52,22 +40,30 @@ export default function SettingsPage() {
     setDraft(next);
   }, [data]);
 
+  const issues = validateSettings(draft);
+  const issueFor = (key: string) => issues.find((issue) => issue.key === key) ?? null;
+
   const save = async () => {
+    if (busy) return;
+    if (issues.length > 0) {
+      setNotice({ tone: 'err', text: `لم يتم الحفظ: ${issues.length} قيمة غير صالحة. صحّح الحقول المعلّمة أولًا.` });
+      return;
+    }
     setBusy(true);
-    setMessage(null);
+    setNotice(null);
     try {
       await api('/api/settings', { method: 'PATCH', body: JSON.stringify({ settings: draft }) });
-      setMessage('تم حفظ الإعدادات.');
+      setNotice({ tone: 'ok', text: 'تم حفظ الإعدادات وتُطبَّق على التشغيل التالي.' });
       reload();
     } catch (err) {
-      setMessage(`تعذّر الحفظ: ${(err as Error).message}`);
+      setNotice({ tone: 'err', text: `تعذّر الحفظ: ${(err as Error).message}` });
     } finally {
       setBusy(false);
     }
   };
 
   if (loading) return <Loading />;
-  if (error) return <ErrorBox message={error} />;
+  if (error) return <ErrorBox message={error} onRetry={reload} />;
 
   return (
     <div className="list">
@@ -76,45 +72,68 @@ export default function SettingsPage() {
           <h1>الإعدادات</h1>
           <div className="sub">حدود المؤشرات والتنبيهات والتقارير قابلة للضبط من هنا وتُطبَّق على التشغيل التالي.</div>
         </div>
-        <button className="btn primary" onClick={save} disabled={busy}>
+        <button className="btn primary" onClick={save} disabled={busy || issues.length > 0}>
           {busy ? 'جارٍ الحفظ…' : 'حفظ'}
         </button>
       </div>
 
-      {message ? <div className="card"><p className="hint">{message}</p></div> : null}
+      {notice ? <Notice tone={notice.tone} onClose={() => setNotice(null)}>{notice.text}</Notice> : null}
 
       <div className="grid cols-2">
         <div className="card">
-          <h2>حالة النظام</h2>
-          {health ? (
+          <div className="row" style={{ alignItems: 'center', marginBottom: 8 }}>
+            <h2 style={{ margin: 0 }}>حالة النظام</h2>
+            <button className="btn" onClick={readHealth} disabled={busy}>تحديث الحالة</button>
+          </div>
+          {!health ? (
+            <Loading label="جارٍ قراءة الحالة…" />
+          ) : health.ok ? (
             <div className="list" style={{ fontSize: 13 }}>
-              <div>قاعدة D1: {health.database === 'connected' ? 'متصلة' : 'خطأ'}</div>
-              <div>تسجيل الدخول: {health.auth_configured ? 'مُعد' : 'غير مُعد'}</div>
-              <div>يوتيوب: {health.youtube_mode === 'public_rss_and_search_page' ? 'بدون API — خلاصات قنوات + صفحة بحث عامة' : health.youtube_mode}</div>
-              <div>إشعارات المتصفح: تُدار من زر الشريط الجانبي</div>
-              <div>الذكاء الاصطناعي: {health.ai_enabled ? 'مفعّل' : 'معطّل'}</div>
-              <div>الخدمات المدفوعة: {health.paid_services_enabled ? 'مفعّلة' : 'معطّلة'}</div>
+              <div>قاعدة D1: {health.database === 'connected' ? 'متصلة والجداول جاهزة' : 'غير جاهزة'}</div>
+              <div>تسجيل الدخول: {health.raw?.auth_configured ? 'مُعد' : 'غير مُعد'}</div>
+              <div>
+                يوتيوب:{' '}
+                {health.raw?.youtube_mode === 'public_rss_and_search_page'
+                  ? 'بدون API — خلاصات قنوات + صفحة بحث عامة'
+                  : String(health.raw?.youtube_mode ?? '—')}
+              </div>
+              <div>إشعارات المتصفح: تُدار من الشريط الجانبي</div>
+              <div>الذكاء الاصطناعي: {health.raw?.ai_enabled ? 'مفعّل' : 'معطّل'}</div>
+              <div>الخدمات المدفوعة: {health.raw?.paid_services_enabled ? 'مفعّلة' : 'معطّلة'}</div>
             </div>
           ) : (
-            <Loading label="جارٍ قراءة الحالة…" />
+            <div className="error-box">
+              {READINESS_LABELS[health.readiness ?? ''] ?? 'الحالة غير مؤكدة'}
+              {health.databaseError ? ` — ${health.databaseError}` : ''}
+            </div>
           )}
         </div>
 
         <div className="card">
           <h2>حدود الضبط</h2>
           <div className="list">
-            {EDITABLE.map((item) => (
-              <label key={item.key} className="row" style={{ alignItems: 'center' }}>
-                <span className="grow label">{item.label}</span>
-                <input
-                  value={draft[item.key] ?? ''}
-                  onChange={(e) => setDraft({ ...draft, [item.key]: e.target.value })}
-                  style={{ width: 110 }}
-                  inputMode="decimal"
-                />
-              </label>
-            ))}
+            {SETTING_RULES.map((rule) => {
+              const issue = issueFor(rule.key);
+              return (
+                <label key={rule.key} className="row" style={{ alignItems: 'center' }}>
+                  <span className="grow label">{rule.label}</span>
+                  <input
+                    value={draft[rule.key] ?? ''}
+                    onChange={(e) => setDraft({ ...draft, [rule.key]: e.target.value })}
+                    style={{ width: 110 }}
+                    inputMode="decimal"
+                    aria-label={rule.label}
+                    aria-invalid={issue ? true : undefined}
+                    className={issue ? 'invalid' : ''}
+                  />
+                  {issue ? <span className="field-error">{issue.message}</span> : null}
+                </label>
+              );
+            })}
           </div>
+          <p className="hint">
+            القيم المسموحة: نسبة التشابه بين ٠٫٠٥ و١، الساعات بين ٠ و٢٣، أقصى عناصر لكل مصدر بين ١ و٥٠٠.
+          </p>
         </div>
       </div>
 

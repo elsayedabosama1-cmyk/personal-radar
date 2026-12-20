@@ -14,5 +14,5 @@
     "noEmit": true,
     "types": ["@cloudflare/workers-types"]
   },
-  "include": ["worker", "tests/worker"]
+  "include": ["worker", "shared", "tests/worker"]
 }

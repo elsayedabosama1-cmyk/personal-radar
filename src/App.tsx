@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
-import { NavLink, Route, Routes, useLocation } from 'react-router-dom';
-import { api } from './lib/api';
+import { useCallback, useEffect, useState } from 'react';
+import { NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
+import { api, apiHealth, UNAUTHORIZED_EVENT } from './lib/api';
 import { notificationSupport, notifyNewAlerts, requestNotificationPermission, type AlertLike } from './lib/notifications';
+import { AccountMenu, WorkspaceMenu, useWorkspace, type WorkspaceKey } from './components/Menus';
 import RadarPage from './pages/RadarPage';
 import MahallaPage from './pages/MahallaPage';
 import TopicsPage from './pages/TopicsPage';
@@ -27,53 +28,132 @@ const NAV = [
   { to: '/settings', label: 'الإعدادات', icon: '⚙', group: 'الإدارة' },
   { to: '/health', label: 'سجل الأخطاء والتغطية', icon: '⚑', group: 'الإدارة' }
 ];
-interface AuthState { loading: boolean; authenticated: boolean; configured: boolean; reason: string | null; }
+
+interface AuthState {
+  loading: boolean;
+  authenticated: boolean;
+  configured: boolean;
+  reason: string | null;
+  mode: string | null;
+}
+
+interface HealthState {
+  tone: 'checking' | 'ok' | 'warn' | 'err';
+  label: string;
+}
+
+function healthLabel(ok: boolean, readiness: string | null): HealthState {
+  if (ok) return { tone: 'ok', label: 'النظام يعمل' };
+  if (readiness === 'migrations_required') return { tone: 'warn', label: 'قاعدة البيانات تحتاج ترقية' };
+  if (readiness === 'unreachable') return { tone: 'err', label: 'تعذّر الوصول للخادم' };
+  if (readiness === 'database_unavailable') return { tone: 'err', label: 'قاعدة البيانات غير متاحة' };
+  return { tone: 'warn', label: 'الحالة غير مؤكدة' };
+}
 
 export default function App() {
-  const [auth, setAuth] = useState<AuthState>({ loading: true, authenticated: false, configured: true, reason: null });
+  const [auth, setAuth] = useState<AuthState>({ loading: true, authenticated: false, configured: true, reason: null, mode: null });
   const [menuOpen, setMenuOpen] = useState(false);
+  const [health, setHealth] = useState<HealthState>({ tone: 'checking', label: 'جارٍ التحقق من الحالة…' });
   const location = useLocation();
+  const navigate = useNavigate();
+  const { current, setWorkspace } = useWorkspace();
   const active = NAV.find((item) => item.to === location.pathname) ?? NAV.find((item) => item.to === '/topics')!;
-  const check = () => {
-    api<{ authenticated: boolean; configured: boolean; reason: string | null }>('/api/auth/me')
-      .then((data) => setAuth({ loading: false, authenticated: data.authenticated, configured: data.configured, reason: data.reason }))
-      .catch(() => setAuth({ loading: false, authenticated: false, configured: true, reason: 'network' }));
-  };
-  useEffect(check, []);
-  const [notifyState, setNotifyState] = useState<'unknown' | 'enabled' | 'denied' | 'unsupported'>('unknown');
+
+  const check = useCallback(() => {
+    api<{ authenticated: boolean; configured: boolean; reason: string | null; mode: string | null }>('/api/auth/me')
+      .then((data) =>
+        setAuth({
+          loading: false,
+          authenticated: data.authenticated,
+          configured: data.configured,
+          reason: data.reason,
+          mode: data.mode ?? null
+        })
+      )
+      .catch(() => setAuth({ loading: false, authenticated: false, configured: true, reason: 'network', mode: null }));
+  }, []);
+
+  useEffect(() => {
+    check();
+  }, [check]);
+
+  // أي رد 401 من أي شاشة يعيد التحقق من الجلسة، فترجع الواجهة لشاشة الدخول بدل عرض أخطاء متفرقة.
+  useEffect(() => {
+    const onUnauthorized = () => check();
+    window.addEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
+    return () => window.removeEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
+  }, [check]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const read = async () => {
+      const snapshot = await apiHealth();
+      if (!cancelled) setHealth(healthLabel(snapshot.ok, snapshot.readiness));
+    };
+    read();
+    const timer = window.setInterval(read, 120_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, []);
+
+  useEffect(() => {
+    setMenuOpen(false);
+  }, [location.pathname]);
+
+  const [notifyState, setNotifyState] = useState<'unknown' | 'enabled' | 'denied' | 'unsupported' | 'insecure'>('unknown');
   useEffect(() => {
     const support = notificationSupport();
-    if (support !== 'supported') { setNotifyState(support === 'denied' ? 'denied' : 'unsupported'); return; }
+    if (support === 'denied') { setNotifyState('denied'); return; }
+    if (support === 'insecure') { setNotifyState('insecure'); return; }
+    if (support !== 'supported') { setNotifyState('unsupported'); return; }
     setNotifyState(Notification.permission === 'granted' ? 'enabled' : 'unknown');
   }, []);
+
   useEffect(() => {
     if (!auth.authenticated) return;
     let cancelled = false;
     const tick = async () => {
-      try { const data = await api<{ alerts: AlertLike[] }>('/api/alerts'); if (!cancelled) await notifyNewAlerts(data.alerts ?? []); }
-      catch { /* أخطاء الشبكة المؤقتة لا توقف التطبيق */ }
+      try {
+        const data = await api<{ alerts: AlertLike[] }>('/api/alerts');
+        if (!cancelled) await notifyNewAlerts(data.alerts ?? []);
+      } catch {
+        /* أخطاء الشبكة المؤقتة لا توقف التطبيق */
+      }
     };
     tick();
     const timer = window.setInterval(tick, 60_000);
-    return () => { cancelled = true; window.clearInterval(timer); };
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
   }, [auth.authenticated]);
-  const logout = async () => {
-    try {
-      await api('/api/auth/logout', { method: 'POST' });
-      setAuth({ loading: false, authenticated: false, configured: auth.configured, reason: null });
-      setMenuOpen(false);
-    } catch (err) {
-      window.alert(`تعذّر تسجيل الخروج: ${(err as Error).message}`);
-    }
-  };
+
   const enableNotifications = async () => {
     const result = await requestNotificationPermission();
     if (result === 'granted') setNotifyState('enabled');
     else if (result === 'denied') setNotifyState('denied');
     else setNotifyState('unsupported');
   };
-  if (auth.loading) return <div className="login-wrap"><div className="card login-card"><div className="loading"><span className="spinner" /><span>جارٍ التحقق من الجلسة…</span></div></div></div>;
-  if (!auth.authenticated) return <LoginPage onSuccess={check} reason={auth.reason} configured={auth.configured} />;
+
+  const selectWorkspace = (key: WorkspaceKey) => {
+    setWorkspace(key);
+    navigate(`/topics?scope=${key}`);
+  };
+
+  if (auth.loading) {
+    return (
+      <div className="login-wrap">
+        <div className="card login-card">
+          <div className="loading"><span className="spinner" /><span>جارٍ التحقق من الجلسة…</span></div>
+        </div>
+      </div>
+    );
+  }
+  if (!auth.authenticated) {
+    return <LoginPage onSuccess={check} reason={auth.reason} configured={auth.configured} />;
+  }
 
   return (
     <div className="app-shell">
@@ -84,29 +164,63 @@ export default function App() {
           <div className="brand-text"><b>PERSONAL RADAR</b><span>منصة الرصد والتحليل الذكي</span></div>
           <button className="sidebar-close" onClick={() => setMenuOpen(false)} aria-label="إغلاق القائمة">×</button>
         </div>
-        <div className="workspace-switch"><span className="workspace-pulse" /><div><b>مساحة الرصد الشخصية</b><small>المحلة الكبرى · مصر</small></div></div>
-        {['الرصد', 'التحليل', 'الإدارة'].map((group) => <div className="nav-group" key={group}>
-          <div className="nav-caption">{group}</div>
-          <nav className="nav">{NAV.filter((item) => item.group === group).map((item) =>
-            <NavLink key={item.to} to={item.to} end={item.to === '/'} onClick={() => setMenuOpen(false)} className={({ isActive }) => isActive ? 'active' : ''}>
-              <span className="nav-icon">{item.icon}</span><span>{item.label}</span>{item.to === '/topics' && <em>القضايا</em>}
-            </NavLink>)}</nav>
-        </div>)}
+
+        <WorkspaceMenu current={current} onSelect={selectWorkspace} />
+
+        {['الرصد', 'التحليل', 'الإدارة'].map((group) => (
+          <div className="nav-group" key={group}>
+            <div className="nav-caption">{group}</div>
+            <nav className="nav">
+              {NAV.filter((item) => item.group === group).map((item) => (
+                <NavLink
+                  key={item.to}
+                  to={item.to}
+                  end={item.to === '/'}
+                  onClick={() => setMenuOpen(false)}
+                  className={({ isActive }) => (isActive ? 'active' : '')}
+                >
+                  <span className="nav-icon">{item.icon}</span>
+                  <span>{item.label}</span>
+                </NavLink>
+              ))}
+            </nav>
+          </div>
+        ))}
+
         <div className="sidebar-bottom">
-          <div className="privacy-note"><span>✓</span><div><b>رصد مسؤول</b><small>مصادر عامة وصلاحيات موثقة</small></div></div>
+          <div className="privacy-note">
+            <span>✓</span>
+            <div><b>رصد مسؤول</b><small>مصادر عامة وصلاحيات موثقة</small></div>
+          </div>
           <div className="notification-area">
             {notifyState === 'enabled' ? <span className="notification-status">● إشعارات المتصفح مفعّلة</span>
               : notifyState === 'denied' ? <span className="notification-status">الإشعارات مرفوضة من المتصفح</span>
-              : notifyState === 'unsupported' ? <span className="notification-status">الإشعارات غير مدعومة</span>
+              : notifyState === 'insecure' ? <span className="notification-status">الإشعارات تحتاج اتصالًا آمنًا (HTTPS)</span>
+              : notifyState === 'unsupported' ? <span className="notification-status">الإشعارات غير مدعومة في هذا المتصفح</span>
               : <button className="notification-button" onClick={enableNotifications}>♧ تفعيل إشعارات المتصفح</button>}
           </div>
-          <div className="profile"><div className="profile-avatar">PR</div><div><b>المستخدم الشخصي</b><small>حساب خاص</small></div><button className="profile-menu" type="button" onClick={logout} aria-label="تسجيل الخروج" title="تسجيل الخروج">خروج</button></div>
+          <AccountMenu mode={auth.mode} onLoggedOut={check} />
         </div>
       </aside>
+
       <main className="main">
         <header className="app-topbar">
-          <div className="topbar-leading"><button className="menu-toggle" onClick={() => setMenuOpen(true)} aria-label="فتح القائمة">☰</button><div className="breadcrumbs"><span>PERSONAL RADAR</span><i>/</i><b>{active.label}</b></div></div>
-          <div className="topbar-actions"><span className="system-pill"><i /> النظام في وضع التشغيل</span><span className="topbar-date">المحلة الكبرى، مصر</span><div className="topbar-avatar">PR</div></div>
+          <div className="topbar-leading">
+            <button className="menu-toggle" onClick={() => setMenuOpen(true)} aria-label="فتح القائمة">☰</button>
+            <div className="breadcrumbs"><span>PERSONAL RADAR</span><i>/</i><b>{active.label}</b></div>
+          </div>
+          <div className="topbar-actions">
+            <NavLink
+              to="/health"
+              className={`system-pill ${health.tone}`}
+              title="حالة النظام — سجل الأخطاء والتغطية"
+              aria-label={`حالة النظام: ${health.label}`}
+            >
+              <i /> <span className="system-pill-text">{health.label}</span>
+            </NavLink>
+            <span className="topbar-date">{current.subtitle}</span>
+            <NavLink to="/settings" className="topbar-avatar" aria-label="الإعدادات">PR</NavLink>
+          </div>
         </header>
         <div className="main-content">
           <Routes>
@@ -123,7 +237,22 @@ export default function App() {
             <Route path="/health" element={<DiagnosticsPage />} />
           </Routes>
         </div>
-        <nav className="mobile-nav">{NAV.slice(0, 5).map((item) => <NavLink key={item.to} to={item.to} end={item.to === '/'} onClick={() => setMenuOpen(false)} className={({ isActive }) => isActive ? 'active' : ''}><span>{item.icon}</span>{item.label}</NavLink>)}</nav>
+        <nav className="mobile-nav">
+          {NAV.slice(0, 5).map((item) => (
+            <NavLink
+              key={item.to}
+              to={item.to}
+              end={item.to === '/'}
+              onClick={() => setMenuOpen(false)}
+              className={({ isActive }) => (isActive ? 'active' : '')}
+            >
+              <span>{item.icon}</span>{item.label}
+            </NavLink>
+          ))}
+          <button type="button" className="mobile-more" onClick={() => setMenuOpen(true)} aria-label="بقية الشاشات">
+            <span>☰</span>المزيد
+          </button>
+        </nav>
       </main>
     </div>
   );

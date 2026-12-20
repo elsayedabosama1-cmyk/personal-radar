@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { api } from '../lib/api';
 import { useApi } from '../lib/useApi';
 import type { IngestSummary, Source } from '../lib/types';
-import { Badge, Empty, ErrorBox, Loading } from '../components/ui';
+import { Badge, Empty, ErrorBox, Loading, Notice } from '../components/ui';
 import { STATUS_LABELS, formatDateTime, relativeTime } from '../lib/format';
 
 interface SourcesResponse {
@@ -10,77 +10,184 @@ interface SourcesResponse {
   recent_runs: { source_id: number; status: string; items_found: number; items_new: number; error: string | null; started_at: string }[];
 }
 
+const BASE_INTERVALS = [15, 30, 45, 60, 120, 180];
+
+const PLATFORMS = [
+  { key: 'rss', label: 'خلاصة RSS/Atom', supported: true },
+  { key: 'website', label: 'صفحة ويب عامة', supported: true },
+  { key: 'youtube', label: 'يوتيوب', supported: true },
+  { key: 'telegram', label: 'تليجرام (صفحة عامة)', supported: true },
+  { key: 'facebook', label: 'فيسبوك', supported: false },
+  { key: 'instagram', label: 'إنستجرام', supported: false },
+  { key: 'tiktok', label: 'تيك توك', supported: false },
+  { key: 'x', label: 'منصة X', supported: false }
+];
+
+const KINDS = ['feed', 'page', 'channel', 'search', 'profile'];
+const SCOPES = [
+  { key: 'mahalla', label: 'المحلة الكبرى' },
+  { key: 'gharbia', label: 'الغربية' },
+  { key: 'egypt', label: 'مصر' },
+  { key: 'regional', label: 'إقليمي' }
+];
+
+function intervalLabel(minutes: number): string {
+  const value = Number(minutes).toLocaleString('ar-EG');
+  if (minutes < 60) return `كل ${value} دقيقة`;
+  const hours = minutes / 60;
+  return `كل ${Number(hours).toLocaleString('ar-EG')} ساعة`;
+}
+
+function intervalOptions(current: number): number[] {
+  return Array.from(new Set([...BASE_INTERVALS, current].filter((value) => Number.isFinite(value) && value > 0))).sort((a, b) => a - b);
+}
+
+interface DraftState {
+  key: string;
+  name: string;
+  platform: string;
+  kind: string;
+  url: string;
+  homepage: string;
+  category: string;
+  scope: string;
+  intervalMinutes: number;
+  notes: string;
+}
+
+const EMPTY_DRAFT: DraftState = {
+  key: '',
+  name: '',
+  platform: 'rss',
+  kind: 'feed',
+  url: '',
+  homepage: '',
+  category: '',
+  scope: 'mahalla',
+  intervalMinutes: 30,
+  notes: ''
+};
+
 export default function SourcesPage() {
   const { data, loading, error, reload } = useApi<SourcesResponse>('/api/sources');
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null);
+  const [addOpen, setAddOpen] = useState(false);
+  const [draft, setDraft] = useState<DraftState>(EMPTY_DRAFT);
+  const busy = busyId !== null;
 
-  const toggle = async (source: Source) => {
-    setBusy(true);
-    setActionError(null);
+  const update = (patch: Partial<DraftState>) => setDraft((current) => ({ ...current, ...patch }));
+  const selectedPlatform = PLATFORMS.find((platform) => platform.key === draft.platform) ?? PLATFORMS[0];
+  const draftValid = draft.key.trim() !== '' && draft.name.trim() !== '' && /^https?:\/\//i.test(draft.url.trim());
+
+  const createSource = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (busy) return;
+    if (!draftValid) {
+      setNotice({ tone: 'err', text: 'أكمل المفتاح والاسم ورابطًا يبدأ بـ http أو https.' });
+      return;
+    }
+    setBusyId('create');
+    setNotice(null);
     try {
-      await api(`/api/sources/${source.id}`, { method: 'PATCH', body: JSON.stringify({ enabled: !source.enabled }) });
+      const result = await api<{ ok: boolean; id: number }>('/api/sources', {
+        method: 'POST',
+        body: JSON.stringify({
+          key: draft.key.trim(),
+          name: draft.name.trim(),
+          platform: draft.platform,
+          kind: draft.kind,
+          url: draft.url.trim(),
+          homepage: draft.homepage.trim() || undefined,
+          category: draft.category.trim() || undefined,
+          scope: draft.scope,
+          intervalMinutes: draft.intervalMinutes,
+          notes: draft.notes.trim() || undefined
+        })
+      });
+      setNotice({
+        tone: 'ok',
+        text: selectedPlatform.supported
+          ? `تمت إضافة «${draft.name.trim()}» (مصدر #${result.id}) وسيُجرَّب في التشغيل القادم.`
+          : `تمت إضافة «${draft.name.trim()}» كمصدر مطفأ: ${selectedPlatform.label} يحتاج صلاحيات رسمية قبل التشغيل.`
+      });
+      setDraft(EMPTY_DRAFT);
+      setAddOpen(false);
       reload();
     } catch (err) {
-      setActionError((err as Error).message);
+      setNotice({ tone: 'err', text: (err as Error).message });
     } finally {
-      setBusy(false);
+      setBusyId(null);
     }
   };
 
-  const setInterval = async (source: Source, minutes: number) => {
-    setBusy(true);
-    setActionError(null);
+  const toggle = async (source: Source) => {
+    setBusyId(`toggle-${source.id}`);
+    setNotice(null);
     try {
-      await api(`/api/sources/${source.id}`, { method: 'PATCH', body: JSON.stringify({ intervalMinutes: minutes }) });
+      await api(`/api/sources/${source.id}`, { method: 'PATCH', body: JSON.stringify({ enabled: !source.enabled }) });
+      setNotice({ tone: 'ok', text: `${source.name}: ${source.enabled ? 'تم الإيقاف' : 'تم التفعيل'}.` });
       reload();
     } catch (err) {
-      setActionError((err as Error).message);
+      setNotice({ tone: 'err', text: (err as Error).message });
     } finally {
-      setBusy(false);
+      setBusyId(null);
+    }
+  };
+
+  const changeInterval = async (source: Source, minutes: number) => {
+    setBusyId(`interval-${source.id}`);
+    setNotice(null);
+    try {
+      await api(`/api/sources/${source.id}`, { method: 'PATCH', body: JSON.stringify({ intervalMinutes: minutes }) });
+      setNotice({ tone: 'ok', text: `${source.name}: تم ضبط الدورية على ${intervalLabel(minutes)}.` });
+      reload();
+    } catch (err) {
+      setNotice({ tone: 'err', text: (err as Error).message });
+    } finally {
+      setBusyId(null);
     }
   };
 
   const runOne = async (source: Source) => {
-    setBusy(true);
-    setActionError(null);
-    setMessage(null);
+    setBusyId(`run-${source.id}`);
+    setNotice(null);
     try {
       const summary = await api<IngestSummary>(`/api/sources/${source.id}/run`, { method: 'POST' });
       const row = summary.perSource.find((item) => item.key === source.key);
-      setMessage(
-        row
+      setNotice({
+        tone: row && row.status !== 'ok' ? 'err' : 'ok',
+        text: row
           ? `${source.name}: ${row.status} — ${row.found} عنصرًا، ${row.added} جديد${row.error ? ` — ${row.error}` : ''}`
           : `${source.name}: تم التشغيل`
-      );
+      });
       reload();
     } catch (err) {
-      setActionError((err as Error).message);
+      setNotice({ tone: 'err', text: (err as Error).message });
     } finally {
-      setBusy(false);
+      setBusyId(null);
     }
   };
 
   const runAll = async () => {
-    setBusy(true);
-    setActionError(null);
-    setMessage(null);
+    setBusyId('run-all');
+    setNotice(null);
     try {
       const summary = await api<IngestSummary>('/api/ingest/run', { method: 'POST', body: JSON.stringify({ force: true }) });
-      setMessage(
-        `تم تشغيل ${summary.sourcesRun} مصدرًا (${summary.sourcesFailed} فشل) — ${summary.itemsFound} عنصرًا، ${summary.itemsNew} جديد، ${summary.topicsCreated} قضية جديدة، ${summary.topicsUpdated} منشورًا أُضيف لقضايا، ${summary.alertsCreated} تنبيهًا.`
-      );
+      setNotice({
+        tone: summary.sourcesFailed > 0 ? 'err' : 'ok',
+        text: `تم تشغيل ${summary.sourcesRun} مصدرًا (${summary.sourcesFailed} فشل) — ${summary.itemsFound} عنصرًا، ${summary.itemsNew} جديد، ${summary.topicsCreated} قضية جديدة، ${summary.topicsUpdated} منشورًا أُضيف لقضايا، ${summary.alertsCreated} تنبيهًا.`
+      });
       reload();
     } catch (err) {
-      setActionError((err as Error).message);
+      setNotice({ tone: 'err', text: (err as Error).message });
     } finally {
-      setBusy(false);
+      setBusyId(null);
     }
   };
 
   if (loading) return <Loading />;
-  if (error) return <ErrorBox message={error} />;
+  if (error) return <ErrorBox message={error} onRetry={reload} />;
 
   return (
     <div className="list">
@@ -90,14 +197,100 @@ export default function SourcesPage() {
           <div className="sub">كل مصدر يعرض حالته وآخر نجاح وآخر خطأ. المصادر التي تحتاج صلاحيات لا تُدّعى كعاملة.</div>
         </div>
         <div className="toolbar" style={{ marginBottom: 0 }}>
+          <button className="btn" onClick={() => setAddOpen((value) => !value)} aria-expanded={addOpen}>
+            {addOpen ? 'إغلاق النموذج' : '+ إضافة مصدر'}
+          </button>
           <button className="btn primary" onClick={runAll} disabled={busy}>
-            {busy ? 'جارٍ التشغيل…' : 'تشغيل كل المصادر الآن'}
+            {busyId === 'run-all' ? 'جارٍ التشغيل…' : 'تشغيل كل المصادر الآن'}
           </button>
         </div>
       </div>
 
-      {message ? <div className="card"><p className="hint">{message}</p></div> : null}
-      {actionError ? <div className="error-box">{actionError}</div> : null}
+      {notice ? <Notice tone={notice.tone} onClose={() => setNotice(null)}>{notice.text}</Notice> : null}
+
+      {addOpen ? (
+        <form className="card" onSubmit={createSource}>
+          <h2>إضافة مصدر جديد</h2>
+          <div className="form-grid">
+            <label>
+              <span className="label">المفتاح (فريد)</span>
+              <input value={draft.key} onChange={(e) => update({ key: e.target.value })} placeholder="مثال: vetogate-2" aria-label="مفتاح المصدر" required />
+            </label>
+            <label>
+              <span className="label">الاسم</span>
+              <input value={draft.name} onChange={(e) => update({ name: e.target.value })} placeholder="اسم المصدر كما يظهر" aria-label="اسم المصدر" required />
+            </label>
+            <label>
+              <span className="label">المنصة</span>
+              <select
+                value={draft.platform}
+                onChange={(e) => {
+                  const platform = PLATFORMS.find((item) => item.key === e.target.value);
+                  update({ platform: e.target.value, kind: platform?.key === 'rss' ? 'feed' : platform?.key === 'youtube' ? 'channel' : 'page' });
+                }}
+                aria-label="منصة المصدر"
+              >
+                {PLATFORMS.map((platform) => (
+                  <option key={platform.key} value={platform.key}>{platform.label}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              <span className="label">نوع المصدر</span>
+              <select value={draft.kind} onChange={(e) => update({ kind: e.target.value })} aria-label="نوع المصدر">
+                {KINDS.map((kind) => (
+                  <option key={kind} value={kind}>{kind}</option>
+                ))}
+              </select>
+            </label>
+            <label className="wide">
+              <span className="label">رابط المصدر</span>
+              <input value={draft.url} onChange={(e) => update({ url: e.target.value })} placeholder="https://example.com/rss" aria-label="رابط المصدر" required />
+            </label>
+            <label>
+              <span className="label">الصفحة الرئيسية (اختياري)</span>
+              <input value={draft.homepage} onChange={(e) => update({ homepage: e.target.value })} placeholder="https://example.com" aria-label="الصفحة الرئيسية" />
+            </label>
+            <label>
+              <span className="label">التصنيف (اختياري)</span>
+              <input value={draft.category} onChange={(e) => update({ category: e.target.value })} placeholder="news / local / sports" aria-label="تصنيف المصدر" />
+            </label>
+            <label>
+              <span className="label">النطاق</span>
+              <select value={draft.scope} onChange={(e) => update({ scope: e.target.value })} aria-label="نطاق المصدر">
+                {SCOPES.map((scope) => (
+                  <option key={scope.key} value={scope.key}>{scope.label}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              <span className="label">الدورية</span>
+              <select value={draft.intervalMinutes} onChange={(e) => update({ intervalMinutes: Number(e.target.value) })} aria-label="دورية المصدر">
+                {BASE_INTERVALS.map((minutes) => (
+                  <option key={minutes} value={minutes}>{intervalLabel(minutes)}</option>
+                ))}
+              </select>
+            </label>
+            <label className="wide">
+              <span className="label">ملاحظات (اختياري)</span>
+              <input value={draft.notes} onChange={(e) => update({ notes: e.target.value })} placeholder="حدود التغطية أو شرط الوصول" aria-label="ملاحظات المصدر" />
+            </label>
+          </div>
+          {!selectedPlatform.supported ? (
+            <p className="hint">
+              {selectedPlatform.label}: لا يوجد ربط رسمي متاح لهذه المنصة الآن. سيُحفظ المصدر مطفأ بحالة «يحتاج إعدادًا» ولا يُحتسب في التغطية.
+            </p>
+          ) : null}
+          <div className="toolbar" style={{ marginTop: 10, marginBottom: 0 }}>
+            <button className="btn primary" type="submit" disabled={busy || !draftValid}>
+              {busyId === 'create' ? 'جارٍ الإضافة…' : 'حفظ المصدر'}
+            </button>
+            <button className="btn" type="button" onClick={() => { setDraft(EMPTY_DRAFT); setAddOpen(false); }} disabled={busy}>
+              إلغاء
+            </button>
+          </div>
+        </form>
+      ) : null}
 
       <div className="card">
         <div className="list">
@@ -122,20 +315,21 @@ export default function SourcesPage() {
                 <div className="toolbar" style={{ marginBottom: 0 }}>
                   <select
                     value={source.interval_minutes}
-                    onChange={(e) => setInterval(source, Number(e.target.value))}
+                    onChange={(e) => changeInterval(source, Number(e.target.value))}
                     disabled={busy}
-                    aria-label="دورية الجمع"
+                    aria-label={`دورية الجمع — ${source.name}`}
                   >
-                    <option value={15}>كل ١٥ دقيقة</option>
-                    <option value={30}>كل ٣٠ دقيقة</option>
-                    <option value={60}>كل ساعة</option>
-                    <option value={180}>كل ٣ ساعات</option>
+                    {intervalOptions(source.interval_minutes).map((minutes) => (
+                      <option key={minutes} value={minutes}>
+                        {intervalLabel(minutes)}
+                      </option>
+                    ))}
                   </select>
                   <button className="btn" onClick={() => runOne(source)} disabled={busy || !source.enabled}>
-                    تشغيل
+                    {busyId === `run-${source.id}` ? 'جارٍ…' : 'تشغيل'}
                   </button>
                   <button className="btn" onClick={() => toggle(source)} disabled={busy}>
-                    {source.enabled ? 'إيقاف' : 'تفعيل'}
+                    {busyId === `toggle-${source.id}` ? 'جارٍ…' : source.enabled ? 'إيقاف' : 'تفعيل'}
                   </button>
                 </div>
               </div>

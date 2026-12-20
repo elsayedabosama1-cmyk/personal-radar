@@ -1,55 +1,87 @@
-import { useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useApi } from '../lib/useApi';
 import { api } from '../lib/api';
 import type { TopicDetail } from '../lib/types';
-import { Badge, Empty, ErrorBox, Loading, MiniSpark } from '../components/ui';
+import { Badge, Empty, ErrorBox, Loading, MiniSpark, Notice } from '../components/ui';
 import { SCOPE_LABELS, STATE_LABELS, STATUS_LABELS, categoryLabel, formatDateTime, relativeTime, scoreTone } from '../lib/format';
+
+interface MergeOption {
+  id: number;
+  title: string;
+  item_count: number;
+}
 
 export default function TopicDetailPage() {
   const { id } = useParams();
+  const navigate = useNavigate();
+  const location = useLocation();
   const { data, loading, error, reload } = useApi<TopicDetail>(id ? `/api/topics/${id}` : null, [id]);
-  const [busy, setBusy] = useState(false);
-  const [actionError, setActionError] = useState<string | null>(null);
+  const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ tone: 'ok' | 'err'; text: string } | null>(
+    () => ((location.state as { notice?: { tone: 'ok' | 'err'; text: string } } | null)?.notice ?? null)
+  );
   const [mergeOpen, setMergeOpen] = useState(false);
+  const [mergeLoading, setMergeLoading] = useState(false);
   const [mergeTarget, setMergeTarget] = useState<number | null>(null);
-  const [mergeOptions, setMergeOptions] = useState<{ id: number; title: string; item_count: number }[]>([]);
+  const [mergeOptions, setMergeOptions] = useState<MergeOption[]>([]);
+  const [splitOpen, setSplitOpen] = useState(false);
+  const [splitTitle, setSplitTitle] = useState('');
+  const [selectedItems, setSelectedItems] = useState<number[]>([]);
+
+  // الانتقال من قضية إلى أخرى على نفس المسار لا يعيد تركيب الصفحة، فنقرأ التنبيه ونصفّر اللوحات عند تغيّر المعرّف.
+  useEffect(() => {
+    const incoming = (location.state as { notice?: { tone: 'ok' | 'err'; text: string } } | null)?.notice ?? null;
+    if (incoming) setNotice(incoming);
+    setMergeOpen(false);
+    setMergeTarget(null);
+    setSplitOpen(false);
+    setSplitTitle('');
+    setSelectedItems([]);
+    setBusyAction(null);
+  }, [id, location.state]);
 
   if (loading) return <Loading />;
-  if (error) return <ErrorBox message={error} />;
+  if (error) return <ErrorBox message={error} onRetry={reload} />;
   if (!data) return <Empty text="القضية غير موجودة." />;
 
   const { topic, items, snapshots, claims, publishers, coverage_note } = data;
   const spark = [...snapshots].reverse().map((s) => s.signal_count);
+  const busy = busyAction !== null;
 
   const reviewClaim = async (claimId: number, status: string) => {
-    setBusy(true);
-    setActionError(null);
+    setBusyAction(`claim-${claimId}`);
+    setNotice(null);
     try {
       await api(`/api/claims/${claimId}`, { method: 'PATCH', body: JSON.stringify({ status }) });
+      setNotice({ tone: 'ok', text: `تم تحديث حالة الادعاء إلى «${STATUS_LABELS[status] ?? status}».` });
       reload();
     } catch (err) {
-      setActionError((err as Error).message);
+      setNotice({ tone: 'err', text: (err as Error).message });
     } finally {
-      setBusy(false);
+      setBusyAction(null);
     }
   };
 
   const openMerge = async () => {
-    setActionError(null);
+    setNotice(null);
     setMergeOpen(true);
+    setMergeLoading(true);
     try {
-      const list = await api<{ topics: { id: number; title: string; item_count: number }[] }>('/api/topics?limit=50&sort=score');
+      const list = await api<{ topics: MergeOption[] }>('/api/topics?limit=50&sort=score');
       setMergeOptions((list.topics ?? []).filter((candidate) => String(candidate.id) !== String(topic.id)));
     } catch (err) {
-      setActionError((err as Error).message);
+      setNotice({ tone: 'err', text: (err as Error).message });
+      setMergeOptions([]);
+    } finally {
+      setMergeLoading(false);
     }
   };
 
   const merge = async () => {
     const targetId = mergeTarget;
     if (!targetId) {
-      setActionError('اختر القضية الهدف أولًا.');
+      setNotice({ tone: 'err', text: 'اختر القضية الهدف أولًا.' });
       return;
     }
     const target = mergeOptions.find((candidate) => candidate.id === targetId);
@@ -57,35 +89,66 @@ export default function TopicDetailPage() {
       `سيتم نقل منشورات هذه القضية إلى «${target?.title ?? targetId}» ثم أرشفة القضية الحالية. المتابعة؟`
     );
     if (!confirmed) return;
-    setBusy(true);
-    setActionError(null);
+    setBusyAction('merge');
+    setNotice(null);
     try {
       await api(`/api/topics/${topic.id}/merge`, { method: 'POST', body: JSON.stringify({ targetId }) });
-      window.location.href = `/topics/${targetId}`;
+      navigate(`/topics/${targetId}`, {
+        state: { notice: { tone: 'ok', text: `تم دمج القضية في «${target?.title ?? targetId}» وأُرشفت القضية السابقة.` } }
+      });
     } catch (err) {
-      setActionError((err as Error).message);
-    } finally {
-      setBusy(false);
+      setNotice({ tone: 'err', text: (err as Error).message });
+      setBusyAction(null);
+    }
+  };
+
+  const toggleItem = (itemId: number) => {
+    setSelectedItems((current) => (current.includes(itemId) ? current.filter((id) => id !== itemId) : [...current, itemId]));
+  };
+
+  const split = async () => {
+    if (selectedItems.length === 0) {
+      setNotice({ tone: 'err', text: 'حدد منشورًا واحدًا على الأقل لفصله.' });
+      return;
+    }
+    setBusyAction('split');
+    setNotice(null);
+    try {
+      const result = await api<{ ok: boolean; topicId: number }>(`/api/topics/${topic.id}/split`, {
+        method: 'POST',
+        body: JSON.stringify({ itemIds: selectedItems, title: splitTitle.trim() || undefined })
+      });
+      navigate(`/topics/${result.topicId}`, {
+        state: { notice: { tone: 'ok', text: `تم فصل ${selectedItems.length} منشورًا في قضية جديدة.` } }
+      });
+    } catch (err) {
+      setNotice({ tone: 'err', text: (err as Error).message });
+      setBusyAction(null);
     }
   };
 
   const archive = async () => {
     const confirmed = window.confirm('أرشفة القضية؟ ستختفي من القوائم النشطة ويمكن الرجوع إليها من الأرشيف.');
     if (!confirmed) return;
-    setBusy(true);
-    setActionError(null);
+    setBusyAction('archive');
+    setNotice(null);
     try {
       await api(`/api/topics/${topic.id}`, { method: 'PATCH', body: JSON.stringify({ status: 'archived' }) });
-      reload();
+      navigate('/topics', { state: { notice: { tone: 'ok', text: 'تمت أرشفة القضية.' } } });
     } catch (err) {
-      setActionError((err as Error).message);
-    } finally {
-      setBusy(false);
+      setNotice({ tone: 'err', text: (err as Error).message });
+      setBusyAction(null);
     }
   };
 
   return (
     <div className="list">
+      <div className="toolbar" style={{ marginBottom: 0 }}>
+        <Link className="btn" to="/topics">→ كل القضايا</Link>
+      </div>
+
+      {notice ? <Notice tone={notice.tone} onClose={() => setNotice(null)}>{notice.text}</Notice> : null}
+
       <div className="card">
         <div className="row">
           <div className="grow">
@@ -103,11 +166,14 @@ export default function TopicDetailPage() {
             </div>
           </div>
           <div className="toolbar" style={{ marginBottom: 0 }}>
-            <button className="btn" onClick={openMerge} disabled={busy}>
+            <button className="btn" onClick={openMerge} disabled={busy || mergeOpen}>
               دمج في قضية أخرى
             </button>
+            <button className="btn" onClick={() => { setSplitOpen((value) => !value); setNotice(null); }} disabled={busy} aria-expanded={splitOpen}>
+              فصل منشورات في قضية جديدة
+            </button>
             <button className="btn danger" onClick={archive} disabled={busy}>
-              أرشفة
+              {busyAction === 'archive' ? 'جارٍ الأرشفة…' : 'أرشفة'}
             </button>
           </div>
         </div>
@@ -115,11 +181,14 @@ export default function TopicDetailPage() {
           <div className="card" style={{ marginTop: 12 }}>
             <h3>دمج القضية في قضية أخرى</h3>
             <p className="hint">تُنقل كل منشورات هذه القضية إلى القضية الهدف، ثم تُؤرشف هذه القضية. لا يُحذف أي منشور.</p>
+            {mergeLoading ? <Loading label="جارٍ تحميل القضايا…" /> : null}
+            {!mergeLoading && mergeOptions.length === 0 ? <Empty text="لا توجد قضية أخرى متاحة للدمج." /> : null}
             <div className="toolbar">
               <select
                 value={mergeTarget ?? ''}
                 onChange={(e) => setMergeTarget(e.target.value ? Number(e.target.value) : null)}
                 aria-label="القضية الهدف"
+                disabled={mergeLoading || busy || mergeOptions.length === 0}
               >
                 <option value="">— اختر القضية الهدف —</option>
                 {mergeOptions.map((candidate) => (
@@ -128,8 +197,8 @@ export default function TopicDetailPage() {
                   </option>
                 ))}
               </select>
-              <button className="btn primary" onClick={merge} disabled={busy || !mergeTarget}>
-                تأكيد الدمج
+              <button className="btn primary" onClick={merge} disabled={busy || mergeLoading || !mergeTarget}>
+                {busyAction === 'merge' ? 'جارٍ الدمج…' : 'تأكيد الدمج'}
               </button>
               <button className="btn" onClick={() => { setMergeOpen(false); setMergeTarget(null); }} disabled={busy}>
                 إلغاء
@@ -137,7 +206,44 @@ export default function TopicDetailPage() {
             </div>
           </div>
         ) : null}
-        {actionError ? <div className="error-box" style={{ marginTop: 10 }}>{actionError}</div> : null}
+        {splitOpen ? (
+          <div className="card" style={{ marginTop: 12 }}>
+            <h3>فصل منشورات في قضية جديدة</h3>
+            <p className="hint">حدد المنشورات التي لا تنتمي لهذه القضية. تُنقل إلى قضية جديدة، وتبقى القضية الحالية بباقي منشوراتها.</p>
+            {items.length === 0 ? (
+              <Empty text="لا توجد منشورات لفصلها." />
+            ) : (
+              <div className="list">
+                {items.map((item) => (
+                  <label key={item.id} className="checkbox-label" style={{ alignItems: 'flex-start', gap: 8 }}>
+                    <input
+                      type="checkbox"
+                      checked={selectedItems.includes(item.id)}
+                      onChange={() => toggleItem(item.id)}
+                      aria-label={`اختيار: ${item.title}`}
+                    />
+                    <span>{item.title}</span>
+                  </label>
+                ))}
+              </div>
+            )}
+            <div className="toolbar" style={{ marginTop: 10 }}>
+              <input
+                value={splitTitle}
+                onChange={(e) => setSplitTitle(e.target.value)}
+                placeholder="عنوان القضية الجديدة (اختياري)"
+                aria-label="عنوان القضية الجديدة"
+                style={{ minWidth: 260 }}
+              />
+              <button className="btn primary" onClick={split} disabled={busy || selectedItems.length === 0}>
+                {busyAction === 'split' ? 'جارٍ الفصل…' : `فصل المحدد (${selectedItems.length})`}
+              </button>
+              <button className="btn" onClick={() => { setSplitOpen(false); setSelectedItems([]); setSplitTitle(''); }} disabled={busy}>
+                إلغاء
+              </button>
+            </div>
+          </div>
+        ) : null}
         <p className="hint" style={{ marginTop: 12 }}>{topic.summary}</p>
         <p className="hint">
           اتجاه النقاش (تقدير آلي): {topic.sentiment_label ?? 'غير محدد'} — الثقة {Math.round((topic.confidence ?? 0) * 100)}%. التقدير مساعد وليس حكمًا، ويعتمد على كلمات مفتاحية في المنشورات المرصودة فقط.

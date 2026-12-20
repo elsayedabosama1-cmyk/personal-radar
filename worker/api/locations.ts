@@ -4,10 +4,20 @@ import { nowIso } from '../lib/time';
 
 export async function listLocations(ctx: Ctx): Promise<Response> {
   const scope = ctx.url.searchParams.get('scope');
-  const rows = scope
-    ? await ctx.env.DB.prepare('SELECT * FROM locations WHERE scope = ? ORDER BY kind, name').bind(scope).all<Record<string, unknown>>()
-    : await ctx.env.DB.prepare('SELECT * FROM locations ORDER BY scope, kind, name').all<Record<string, unknown>>();
-  return json({ locations: rows.results ?? [] });
+  // المعطّلة تختفي من القاموس إلا عند طلبها صراحةً، حتى لا تبدو «تعطيل» بلا أثر.
+  const includeInactive = ctx.url.searchParams.get('include_inactive') === '1';
+  const where: string[] = [];
+  const binds: unknown[] = [];
+  if (!includeInactive) where.push('active = 1');
+  if (scope) {
+    where.push('scope = ?');
+    binds.push(scope);
+  }
+  const clause = where.length > 0 ? ` WHERE ${where.join(' AND ')}` : '';
+  const rows = await ctx.env.DB.prepare(`SELECT * FROM locations${clause} ORDER BY active DESC, scope, kind, name`)
+    .bind(...binds)
+    .all<Record<string, unknown>>();
+  return json({ locations: rows.results ?? [], include_inactive: includeInactive });
 }
 
 interface LocationInput {

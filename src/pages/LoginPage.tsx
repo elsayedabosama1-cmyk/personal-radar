@@ -1,6 +1,14 @@
 import { useState } from 'react';
 import { api } from '../lib/api';
 
+const REASON_LABELS: Record<string, string> = {
+  missing_session: 'لا توجد جلسة على هذا الجهاز.',
+  invalid_session: 'الجلسة غير صالحة.',
+  expired_session: 'انتهت مدة الجلسة، سجّل الدخول من جديد.',
+  not_configured: 'تسجيل الدخول غير مُعد على الخادم بعد.',
+  network: 'تعذّر الاتصال بالخادم. تحقق من الشبكة ثم أعد المحاولة.'
+};
+
 export default function LoginPage({
   onSuccess,
   reason,
@@ -16,10 +24,12 @@ export default function LoginPage({
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
+    if (busy || !password) return;
     setBusy(true);
     setError(null);
     try {
       await api('/api/auth/login', { method: 'POST', body: JSON.stringify({ password }) });
+      setPassword('');
       onSuccess();
     } catch (err) {
       setError((err as Error).message);
@@ -57,14 +67,26 @@ export default function LoginPage({
               placeholder="••••••••"
               required
             />
-            {error ? <div className="error-box">{error}</div> : null}
+            {error ? <div className="error-box" role="alert">{error}</div> : null}
             <button className="btn primary" type="submit" disabled={busy || !password}>
               {busy ? 'جارٍ الدخول…' : 'دخول'}
             </button>
           </form>
         )}
 
-        {reason && configured ? <p className="hint" style={{ marginTop: 12 }}>سبب الرفض: {reason}</p> : null}
+        {reason && configured ? (
+          <p className="hint" style={{ marginTop: 12 }}>
+            {REASON_LABELS[reason] ?? `سبب الرفض: ${reason}`}
+            {reason === 'network' ? (
+              <>
+                {' '}
+                <button type="button" className="link-button" onClick={onSuccess}>
+                  إعادة المحاولة
+                </button>
+              </>
+            ) : null}
+          </p>
+        ) : null}
         <p className="hint" style={{ marginTop: 12 }}>
           التطبيق للاستخدام الشخصي. الجلسة محفوظة في كوكي آمنة لمدة ٣٠ يومًا.
         </p>

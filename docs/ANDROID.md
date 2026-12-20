@@ -11,10 +11,18 @@
 | minSdk / targetSdk | 24 (Android 7.0) / 34 |
 | الاسم الظاهر | PERSONAL RADAR |
 | التوقيع | v1 + v2 (`apksigner`) |
-| المفتاح | `android/keystore/personal-radar-release.jks` (كلمة المرور في `android/keystore/keystore.properties`) |
-| البناء | `android/build.sh` — بدون Gradle |
+| المفتاح | **ليس في المستودع.** يُقرأ من متغيرات البيئة / أسرار GitHub (انظر «تدوير مفتاح التوقيع» أدناه) |
+| البناء | `android/build.sh` — بدون Gradle، يقرأ `ANDROID_KEYSTORE_PATH` أو `ANDROID_KEYSTORE_BASE64` + كلمات السر |
 
-## الإشعارات — كيف تعمل فعلًا
+## تدوير مفتاح التوقيع (٢٠ ديسمبر ٢٠٢٦)
+
+- المفتاح القديم كان مرفوعًا داخل المستودع (`android/keystore/personal-radar-release.jks` + كلمة سرّه في `keystore.properties`). أُزيل من الشجرة، ولم يُعد كتابة تاريخ git لأن تدوير المفتاح يجعله بلا قيمة.
+- المفتاح الجديد (RSA 4096، صلاحية ١٠٠٠٠ يوم، alias `personal-radar`) مخزَّن في أسرار GitHub فقط:
+  `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_PASSWORD`, `ANDROID_KEY_ALIAS`.
+- البناء المحلي: صدّر المتغيرات الأربعة ثم `bash android/build.sh`. غياب المفتاح يُفشل البناء برسالة واضحة، ولا يُبنى APK غير موقّع.
+- **على المستخدم:** إزالة تثبيت النسخة القديمة مرة واحدة (التوقيع تغيّر، وأندرويد يرفض التحديث فوق توقيع مختلف)، ثم تثبيت الـAPK الجديد.
+
+## الإشعارات — كيف تعمل فعلاً
 
 **لا Google، ولا Firebase، ولا Telegram، ولا أي خدمة خارجية.** المسار كله بين الجهاز والـWorker:
 

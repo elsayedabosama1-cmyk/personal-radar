@@ -189,6 +189,18 @@ export async function mergeTopics(ctx: Ctx): Promise<Response> {
   return json({ ok: true, mergedInto: targetId });
 }
 
+/** يضمن ألّا يتصادم slug القضية الجديدة مع قضية موجودة (فصل نفس المنشورات مرتين مثلًا). */
+async function uniqueSlug(env: Ctx['env'], title: string, salt: string): Promise<string> {
+  const base = await topicSlug(title, salt);
+  let candidate = base;
+  for (let attempt = 2; attempt < 25; attempt += 1) {
+    const existing = await env.DB.prepare('SELECT id FROM topics WHERE slug = ?').bind(candidate).first<{ id: number }>();
+    if (!existing) return candidate;
+    candidate = `${base}-${attempt}`;
+  }
+  return `${base}-${Date.now().toString(36)}`;
+}
+
 export async function splitTopic(ctx: Ctx): Promise<Response> {
   const topicId = Number(ctx.params.id);
   const body = await readJson<{ itemIds?: number[]; title?: string }>(ctx.req);
@@ -211,7 +223,7 @@ export async function splitTopic(ctx: Ctx): Promise<Response> {
   const profile = buildProfile(first);
   const locations = parseLocations(first.locations_json);
   const title = body?.title?.trim() || buildTopicTitle(first);
-  const slug = await topicSlug(title, `${topicId}-${rows.map((r) => r.id).join('-')}`);
+  const slug = await uniqueSlug(ctx.env, title, `${topicId}-${rows.map((r) => r.id).join('-')}`);
   const sourceCount = new Set(rows.map((r) => r.source_id)).size;
   const inserted = await ctx.env.DB.prepare(
     `INSERT INTO topics (slug, title, summary, category, geo_scope, primary_location_id, keywords_json, item_count, source_count, first_seen_at, last_activity_at, confidence)

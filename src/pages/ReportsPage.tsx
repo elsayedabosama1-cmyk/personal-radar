@@ -2,13 +2,12 @@ import { useState } from 'react';
 import { api } from '../lib/api';
 import { useApi } from '../lib/useApi';
 import type { ReportSummary } from '../lib/types';
-import { Badge, Empty, ErrorBox, Loading } from '../components/ui';
+import { Badge, Empty, ErrorBox, Loading, Notice } from '../components/ui';
 import { formatDateTime } from '../lib/format';
 
 interface ReportsResponse {
   reports: ReportSummary[];
 }
-
 
 function renderInline(text: string) {
   const parts = text.split(/\*\*(.+?)\*\*/g);
@@ -33,14 +32,17 @@ function ReportBody({ markdown }: { markdown: string }) {
 
 export default function ReportsPage() {
   const { data, loading, error, reload } = useApi<ReportsResponse>('/api/reports');
-  const [busy, setBusy] = useState(false);
-  const [actionError, setActionError] = useState<string | null>(null);
+  const [busyKind, setBusyKind] = useState<string | null>(null);
+  const [openLoading, setOpenLoading] = useState<number | null>(null);
+  const [notice, setNotice] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null);
   const [openId, setOpenId] = useState<number | null>(null);
   const [body, setBody] = useState<string>('');
+  const busy = busyKind !== null;
 
   const generate = async (kind: 'morning' | 'evening' | 'manual') => {
-    setBusy(true);
-    setActionError(null);
+    if (busy) return;
+    setBusyKind(kind);
+    setNotice(null);
     try {
       const result = await api<{ id: number; title: string; body: string; sent: boolean }>('/api/reports', {
         method: 'POST',
@@ -48,22 +50,30 @@ export default function ReportsPage() {
       });
       setOpenId(result.id);
       setBody(result.body);
+      setNotice({
+        tone: 'ok',
+        text: `تم إنشاء «${result.title}» من بيانات القاعدة الحالية${result.sent ? ' وأُرسل إلى تليجرام.' : '.'}`
+      });
       reload();
     } catch (err) {
-      setActionError((err as Error).message);
+      setNotice({ tone: 'err', text: (err as Error).message });
     } finally {
-      setBusy(false);
+      setBusyKind(null);
     }
   };
 
   const open = async (id: number) => {
-    setOpenId(id);
+    setOpenLoading(id);
+    setNotice(null);
     setBody('');
     try {
       const result = await api<{ report: { body_md: string } }>(`/api/reports/${id}`);
+      setOpenId(id);
       setBody(result.report.body_md);
     } catch (err) {
-      setActionError((err as Error).message);
+      setNotice({ tone: 'err', text: (err as Error).message });
+    } finally {
+      setOpenLoading(null);
     }
   };
 
@@ -75,27 +85,40 @@ export default function ReportsPage() {
           <div className="sub">تقارير صباحية ومسائية تُبنى من بيانات القاعدة الفعلية، مع حالة المصادر وحدود التغطية.</div>
         </div>
         <div className="toolbar" style={{ marginBottom: 0 }}>
-          <button className="btn" onClick={() => generate('morning')} disabled={busy}>توليد تقرير صباحي</button>
-          <button className="btn" onClick={() => generate('evening')} disabled={busy}>توليد تقرير مسائي</button>
-          <button className="btn primary" onClick={() => generate('manual')} disabled={busy}>تقرير فوري</button>
+          <button className="btn" onClick={() => generate('morning')} disabled={busy}>
+            {busyKind === 'morning' ? 'جارٍ التوليد…' : 'توليد تقرير صباحي'}
+          </button>
+          <button className="btn" onClick={() => generate('evening')} disabled={busy}>
+            {busyKind === 'evening' ? 'جارٍ التوليد…' : 'توليد تقرير مسائي'}
+          </button>
+          <button className="btn primary" onClick={() => generate('manual')} disabled={busy}>
+            {busyKind === 'manual' ? 'جارٍ التوليد…' : 'تقرير فوري'}
+          </button>
         </div>
       </div>
 
-      {actionError ? <div className="error-box">{actionError}</div> : null}
+      {notice ? <Notice tone={notice.tone} onClose={() => setNotice(null)}>{notice.text}</Notice> : null}
 
       <div className="grid cols-2">
         <div className="card">
           <h2>التقارير المحفوظة</h2>
           {loading ? <Loading /> : null}
-          {error ? <ErrorBox message={error} /> : null}
+          {error ? <ErrorBox message={error} onRetry={reload} /> : null}
           {!loading && (data?.reports.length ?? 0) === 0 ? <Empty text="لا توجد تقارير بعد." /> : null}
           <div className="list">
             {(data?.reports ?? []).map((report) => (
-              <button key={report.id} className="item-link" onClick={() => open(report.id)} style={{ textAlign: 'start', background: 'transparent', cursor: 'pointer' }}>
+              <button
+                key={report.id}
+                className={openId === report.id ? 'item-link selected' : 'item-link'}
+                onClick={() => open(report.id)}
+                disabled={openLoading !== null}
+                style={{ textAlign: 'start', background: 'transparent', cursor: 'pointer' }}
+              >
                 <div className="title">{report.title}</div>
                 <div className="meta">
                   <span>{formatDateTime(report.created_at)}</span>
                   <Badge>داخل التطبيق</Badge>
+                  {openLoading === report.id ? <span>جارٍ الفتح…</span> : null}
                 </div>
               </button>
             ))}
@@ -106,7 +129,7 @@ export default function ReportsPage() {
           <div className="row no-print" style={{ alignItems: 'center', marginBottom: 8 }}>
             <h2 style={{ margin: 0 }}>معاينة التقرير</h2>
             {openId !== null && body ? (
-              <button className="btn" onClick={() => window.print()}>
+              <button className="btn" onClick={() => window.print()} title="يفتح نافذة الطباعة — اختر «حفظ كملف PDF»">
                 طباعة / حفظ PDF
               </button>
             ) : null}
@@ -122,7 +145,6 @@ export default function ReportsPage() {
           </div>
         </div>
       </div>
-
     </div>
   );
 }

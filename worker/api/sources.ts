@@ -73,7 +73,8 @@ export async function createSource(ctx: Ctx): Promise<Response> {
         access,
         status,
         body.intervalMinutes ?? 30,
-        body.enabled === false ? 0 : 1,
+        // المنصات التي تحتاج صلاحيات رسمية تُنشأ مطفأة دائمًا: لا نُظهر تغطية غير موجودة.
+        supported ? (body.enabled === false ? 0 : 1) : 0,
         body.config ? JSON.stringify(body.config) : null,
         body.notes ?? null
       )
