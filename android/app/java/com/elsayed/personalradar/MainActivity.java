@@ -85,7 +85,7 @@ public class MainActivity extends Activity {
                 progress.setVisibility(View.GONE);
                 errorView.setVisibility(View.GONE);
                 // بعد أي تحميل ناجح: سجّل الجهاز لو لسه، وجدول الفحص.
-                Api.ensureRegistered(getApplicationContext());
+                registerAsync();
                 PollScheduler.schedule(getApplicationContext());
             }
 
@@ -181,8 +181,19 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        Api.ensureRegistered(getApplicationContext());
+        registerAsync();
         PollScheduler.schedule(getApplicationContext());
+    }
+
+    /** الشبكة لا تعمل على الخيط الرئيسي: التسجيل يجري في خيط منفصل. */
+    private void registerAsync() {
+        final android.content.Context app = getApplicationContext();
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                Api.ensureRegistered(app);
+            }
+        }).start();
     }
 
     @Override
