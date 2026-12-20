@@ -11,7 +11,7 @@ import { assignPendingItems } from '../analysis/cluster';
 import { readTrendSettings, refreshTrend } from '../analysis/trend';
 import { evaluateAlerts } from '../analysis/alerts';
 import { refreshTopicInsights } from '../analysis/insights';
-import { pruneOldData, readRetention, cutoffIso } from '../analysis/retention';
+import { pruneOldData, cutoffIso } from '../analysis/retention';
 import { isBlockedUrl, loadBlockedDomains } from '../lib/blocklist';
 
 export interface IngestSummary {
@@ -121,7 +121,11 @@ export async function runIngestion(env: Env, options: { sourceId?: number; force
   // حد الطلبات الفرعية لكل تنفيذ Worker (٥٠ في الخطة المجانية) يفرض عدم تشغيل كل المصادر في دورة واحدة.
   // نأخذ الأقدم تشغيلًا أولًا حتى تُغطّى كل المصادر على دورات متتالية.
   const maxSources = Number(settings.get('sources.max_sources_per_run') ?? '10');
-  const retention = readRetention(settings);
+  // نافذة القبول عند الجمع منفصلة عن نافذة الاحتفاظ. الاحتفاظ (retention) بيحدد
+  // إمتى نمسح، والقبول بيحدد إمتى نرفض خبر قديم أصلًا. خلطهم معناه إن توسيع
+  // الاحتفاظ لـ٣٠ يوم بيدخّل أخبار عمرها شهر كأنها جديدة — حصل فعلًا ٢٠ ديسمبر.
+  const rawIngest = Number(settings.get('sources.ingest_window_hours') ?? '48');
+  const ingestWindowHours = Number.isFinite(rawIngest) && rawIngest >= 6 ? Math.min(rawIngest, 24 * 14) : 48;
 
   const sourcesQuery = options.sourceId
     ? env.DB.prepare('SELECT * FROM sources WHERE id = ?').bind(options.sourceId)
@@ -167,7 +171,7 @@ export async function runIngestion(env: Env, options: { sourceId?: number; force
 
     try {
       const result = await collector(source, env);
-      const added = await storeItems(env, source, result.items, maxItems, retention.windowHours);
+      const added = await storeItems(env, source, result.items, maxItems, ingestWindowHours);
       itemsFound += result.items.length;
       itemsNew += added;
       perSource.push({ key: source.key, status: 'ok', found: result.items.length, added });
