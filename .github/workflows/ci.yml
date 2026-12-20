@@ -59,7 +59,6 @@ jobs:
     name: android (signed APK from secrets)
     runs-on: ubuntu-latest
     timeout-minutes: 25
-    needs: verify
     steps:
       - uses: actions/checkout@v4
 
@@ -77,13 +76,12 @@ jobs:
 
       - name: Build signed APK
         env:
-          ANDROID_SDK: ${{ env.ANDROID_SDK_ROOT }}
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           APP_VERSION: 1.2.0
-        run: bash android/build.sh
+        run: ANDROID_SDK="${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}" bash android/build.sh
 
       - name: Upload APK
         continue-on-error: true
