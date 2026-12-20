@@ -42,7 +42,7 @@ jobs:
       - name: Integration tests (real Worker + local D1)
         run: npm run test:integration
 
-      - name: End-to-end tests (Chrome: every page and control)
+      - name: "End-to-end tests (Chrome: every page and control)"
         run: npm run test:e2e
 
       - name: Upload test reports and screenshots
