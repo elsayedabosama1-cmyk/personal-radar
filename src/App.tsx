@@ -84,7 +84,7 @@ export default function App() {
           <div className="brand-text"><b>PERSONAL RADAR</b><span>منصة الرصد والتحليل الذكي</span></div>
           <button className="sidebar-close" onClick={() => setMenuOpen(false)} aria-label="إغلاق القائمة">×</button>
         </div>
-        <div className="workspace-switch"><span className="workspace-pulse" /><div><b>مساحة الرصد الشخصية</b><small>المحلة الكبرى · مصر</small></div><span className="workspace-chevron">⌄</span></div>
+        <div className="workspace-switch"><span className="workspace-pulse" /><div><b>مساحة الرصد الشخصية</b><small>المحلة الكبرى · مصر</small></div></div>
         {['الرصد', 'التحليل', 'الإدارة'].map((group) => <div className="nav-group" key={group}>
           <div className="nav-caption">{group}</div>
           <nav className="nav">{NAV.filter((item) => item.group === group).map((item) =>
