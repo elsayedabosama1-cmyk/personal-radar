@@ -22,6 +22,18 @@ export async function consumeRateLimit(
   limit: number,
   windowMinutes: number
 ): Promise<RateLimitResult> {
+  // ١) بوابة Cloudflare الأصلية (إن كانت مربوطة): ترد الضغط العالي داخل مركز البيانات
+  //    قبل أن يصل إلى D1. حدّها خشن ومحلي لكل مركز، فليست بديلًا عن العدّاد العالمي.
+  //    فشلها لا يعطّل الحماية: نكمل إلى العدّاد في D1.
+  if (env.RATE_LIMITER) {
+    try {
+      const gate = await env.RATE_LIMITER.limit({ key: `${bucket}:${key}` });
+      if (!gate.success) return { allowed: false, used: limit, limit, retryAfterSeconds: 60 };
+    } catch (error) {
+      console.error('cloudflare rate limiter failed', bucket, (error as Error).message);
+    }
+  }
+
   const windowMs = windowMinutes * 60_000;
   const since = new Date(Date.now() - windowMs).toISOString();
 

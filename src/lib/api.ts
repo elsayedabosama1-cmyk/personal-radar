@@ -3,28 +3,12 @@ const BASE = (import.meta.env.VITE_API_BASE as string | undefined) ?? '';
 /** يُطلق عند أي رد 401 حتى تعيد الواجهة التحقق من اعتماد الجهاز وترجع لشاشة القفل. */
 export const UNAUTHORIZED_EVENT = 'pr:unauthorized';
 
-const DEVICE_TOKEN_KEY = 'pr_device_token';
-
 /**
- * رمز الجهاز يُحفظ أيضًا في التخزين المحلي ويُرسل كترويسة، فيعمل التطبيق حتى لو
- * منع المتصفح أو الـWebView كوكي الطرف الأول. الكوكي يبقى الأساس (HttpOnly).
+ * اعتماد الجهاز يعيش في كوكي HttpOnly فقط (`pr_device`)، فلا يستطيع أي سكربت قراءته
+ * ولا نسخة ثانية في localStorage تزيد سطح الهجوم. الخادم يقبل أيضًا
+ * `Authorization: Bearer` لعملاء أصليين (تطبيق أندرويد) لم يُبنَ بعد، ولا يُستخدم هنا.
  */
-export function setDeviceToken(token: string | null): void {
-  try {
-    if (token) window.localStorage.setItem(DEVICE_TOKEN_KEY, token);
-    else window.localStorage.removeItem(DEVICE_TOKEN_KEY);
-  } catch {
-    /* التخزين قد يكون ممنوعًا (تصفح خاص) — الكوكي يكفي */
-  }
-}
-
-export function storedDeviceToken(): string | null {
-  try {
-    return window.localStorage.getItem(DEVICE_TOKEN_KEY);
-  } catch {
-    return null;
-  }
-}
+const CSRF_HEADER = 'X-PR-CSRF';
 
 export class ApiError extends Error {
   status: number;
@@ -46,7 +30,6 @@ function parseBody(text: string): unknown {
 }
 
 export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const token = storedDeviceToken();
   let response: Response;
   try {
     response = await fetch(`${BASE}${path}`, {
@@ -54,7 +37,8 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
       credentials: 'include',
       headers: {
         'Content-Type': 'application/json',
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        // ترويسة لا تستطيع صفحة خارجية إرسالها دون preflight مرفوض: دليل CSRF.
+        [CSRF_HEADER]: '1',
         ...(init.headers ?? {})
       }
     });
@@ -68,9 +52,7 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (!response.ok) {
     const payload = data as { error?: string; code?: string } | null;
     if (response.status === 401 && typeof window !== 'undefined') {
-      // اعتماد مرفوض: نمسح الرمز المحلي فورًا حتى لا يظل العميل يرسل اعتمادًا ميتًا،
-      // وتعود الواجهة لشاشة القفل عبر حدث 401.
-      setDeviceToken(null);
+      // اعتماد مرفوض: تعود الواجهة لشاشة القفل عبر حدث 401.
       window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
     }
     throw new ApiError(payload?.error ?? `تعذّر تنفيذ الطلب (HTTP ${response.status})`, response.status, payload?.code);
@@ -94,7 +76,7 @@ export interface HealthSnapshot {
  */
 export async function apiHealth(): Promise<HealthSnapshot> {
   try {
-    const response = await fetch(`${BASE}/api/health`, { credentials: 'include' });
+    const response = await fetch(`${BASE}/api/health`, { credentials: 'include', headers: { [CSRF_HEADER]: '1' } });
     const data = parseBody(await response.text()) as
       | { ok?: boolean; readiness?: string; database?: string; database_error?: string | null; schema_ready?: boolean }
       | null;

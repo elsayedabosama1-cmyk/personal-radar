@@ -1,5 +1,7 @@
 /// <reference types="@cloudflare/workers-types" />
 export interface Env {
+  /** حدّ المعدّل الأصلي في Cloudflare (اختياري): بوابة سريعة لكل مركز بيانات. */
+  RATE_LIMITER?: { limit(options: { key: string }): Promise<{ success: boolean }> };
   DB: D1Database;
   ASSETS?: Fetcher;
   APP_NAME?: string;

@@ -116,7 +116,7 @@ export function chromePath() {
 export async function enroll(base, { code = ENROLL_CODE, label = 'جهاز اختبار' } = {}) {
   const response = await fetch(`${base}/api/auth/enroll`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', 'X-PR-CSRF': '1' },
     body: JSON.stringify({ code, label })
   });
   const rawCookie = response.headers.get('set-cookie') ?? '';

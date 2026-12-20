@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
-import { api, apiHealth, setDeviceToken, UNAUTHORIZED_EVENT } from './lib/api';
+import { api, apiHealth, UNAUTHORIZED_EVENT } from './lib/api';
 import { notificationSupport, notifyNewAlerts, requestNotificationPermission, type AlertLike } from './lib/notifications';
 import { AccountMenu, WorkspaceMenu, useWorkspace, type WorkspaceKey } from './components/Menus';
 import RadarPage from './pages/RadarPage';
@@ -84,11 +84,10 @@ export default function App() {
       const code = extractEnrollCode(window.location.hash || window.location.search);
       if (code) {
         try {
-          const result = await api<{ token?: string }>('/api/auth/enroll', {
+          await api('/api/auth/enroll', {
             method: 'POST',
             body: JSON.stringify({ code, label: deviceLabel() })
           });
-          if (result?.token) setDeviceToken(result.token);
           if (!cancelled) setEnrollError(null);
         } catch (err) {
           if (!cancelled) setEnrollError((err as Error).message);

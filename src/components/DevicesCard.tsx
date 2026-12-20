@@ -95,7 +95,8 @@ export default function DevicesCard() {
     setBusy(true);
     setNotice(null);
     try {
-      await api('/api/auth/devices/revoke', { method: 'POST', body: JSON.stringify({ id: device.id }) });
+      // `confirm` يُرسل بعد حوار المستخدم: الخادم يرفض إلغاء آخر جهاز نشط بدونه.
+      await api('/api/auth/devices/revoke', { method: 'POST', body: JSON.stringify({ id: device.id, confirm: true }) });
       setNotice({ tone: 'ok', text: `تم إلغاء اعتماد «${device.label}».` });
       await load();
       if (device.current) {

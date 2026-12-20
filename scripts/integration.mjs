@@ -24,7 +24,7 @@ const base = server.base;
 const call = async (route, init = {}) => {
   const response = await fetch(base + route, {
     ...init,
-    headers: { 'Content-Type': 'application/json', ...(init.headers ?? {}) }
+    headers: { 'Content-Type': 'application/json', 'X-PR-CSRF': '1', ...(init.headers ?? {}) }
   });
   let body = null;
   try {
@@ -42,6 +42,35 @@ try {
 
   const anon = await call('/api/overview');
   record('حماية: طلب بلا اعتماد يرجع 401', anon.status === 401, `HTTP ${anon.status}`);
+
+  // ---------- CSRF وحماية الأصل ----------
+  const noCsrf = await fetch(base + '/api/auth/enroll', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ code: ENROLL_CODE })
+  });
+  record('CSRF: طلب مغيّر للحالة بلا أي دليل أصل يُرفض 403', noCsrf.status === 403, `HTTP ${noCsrf.status}`);
+
+  const crossOrigin = await fetch(base + '/api/auth/enroll', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: 'https://evil.example' },
+    body: JSON.stringify({ code: ENROLL_CODE })
+  });
+  record('CSRF: طلب من أصل آخر يُرفض 403', crossOrigin.status === 403, `HTTP ${crossOrigin.status}`);
+
+  const nullOrigin = await fetch(base + '/api/auth/enroll', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: 'null' },
+    body: JSON.stringify({ code: ENROLL_CODE })
+  });
+  record('CSRF: Origin: null يُرفض 403', nullOrigin.status === 403, `HTTP ${nullOrigin.status}`);
+
+  const sameOrigin = await fetch(base + '/api/auth/enroll', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: base, 'X-PR-CSRF': '1' },
+    body: JSON.stringify({ code: 'رمز-خاطئ' })
+  });
+  record('CSRF: طلب من نفس الأصل يمر إلى المعالجة (401 للرمز الخاطئ)', sameOrigin.status === 401, `HTTP ${sameOrigin.status}`);
 
   // كل مسار محمي يجب أن يرفض بلا اعتماد — قائمة صريحة حتى لا يفلت مسار جديد من الحماية.
   const PROTECTED = [
@@ -95,6 +124,34 @@ try {
     'حماية: كل مسار محمي يرد 401 بلا اعتماد',
     leaks.length === 0,
     leaks.length ? leaks.join(' | ') : `${PROTECTED.length} مسارًا`
+  );
+
+  // مطابقة المصفوفة المنشورة مع السلوك الحقيقي: كل صف فيها يُختبر بلا اعتماد.
+  const matrixPath = path.join(ROOT, 'docs/ENDPOINT-SECURITY-MATRIX.md');
+  const matrixRows = fs
+    .readFileSync(matrixPath, 'utf8')
+    .split('\n')
+    .filter((line) => line.startsWith('| ') && line.includes('`/api/'))
+    .map((line) => line.split('|').map((cell) => cell.trim()));
+  const matrixMismatch = [];
+  for (const cells of matrixRows) {
+    const method = (cells[2] ?? '').replaceAll('`', '');
+    const routePath = (cells[3] ?? '').replaceAll('`', '');
+    if (!method || !routePath) continue;
+    const documentedPublic = (cells[4] ?? '').startsWith('عام');
+    const sample = routePath.replace(':id', '9001');
+    const response = await call(sample, {
+      method,
+      ...(method === 'GET' || method === 'DELETE' ? {} : { body: JSON.stringify({}) })
+    });
+    // المسارات العامة قد ترفض لسبب آخر (400/404)، لكنها يجب ألا ترفض بـ401.
+    const is401 = response.status === 401;
+    if (documentedPublic === is401) matrixMismatch.push(`${method} ${routePath} → ${response.status}`);
+  }
+  record(
+    'مصفوفة الأمان: كل صف يطابق سلوك الخادم الحقيقي',
+    matrixRows.length > 0 && matrixMismatch.length === 0,
+    matrixMismatch.length ? matrixMismatch.slice(0, 4).join(' | ') : `${matrixRows.length} صفًا`
   );
 
   const meAnon = await call('/api/auth/me');
@@ -201,6 +258,8 @@ try {
   record('أجهزة: إلغاء جهاز غير موجود يرجع 404', badRevoke.status === 404, `HTTP ${badRevoke.status}`);
 
   // الاسترجاع: بعد إلغاء كل الأجهزة يعمل رمز الاسترجاع من جديد.
+  // (نصفّر محاولات الدخول الفاشلة التي جمعتها فحوص الرفض أعلاه، وإلا اصطدمنا بحدّ ٥ محاولات.)
+  execLocal('DELETE FROM login_attempts');
   execLocal('UPDATE devices SET revoked = 1');
   const recoveryRestored = await call('/api/auth/enroll', { method: 'POST', body: JSON.stringify({ code: ENROLL_CODE }) });
   record(

@@ -1,72 +1,12 @@
-import type { Ctx, Env } from './env';
+import type { Env } from './env';
 import { CORS_HEADERS, fail, harden, json } from './lib/http';
 import { requireAuth } from './lib/auth';
-import { health, overview } from './api/overview';
-import { getTopic, listTopics, mergeTopics, patchTopic, reviewClaim, splitTopic } from './api/topics';
-import { createSource, listSources, patchSource, runAllSources, runSource } from './api/sources';
-import { diagnostics } from './api/diagnostics';
-import { createLocation, deleteLocation, listLocations, patchLocation } from './api/locations';
-import { accountsMap, contentLab, createReport, getReport, getSettings, listAlerts, listClaims, listItems, listReports, patchAlert, patchSettings, runMaintenance } from './api/library';
-import { createEnrollInvite, enroll, listEnrollInvites, listEnrolledDevices, logout, me, revokeEnrollInvite, revokeEnrolledDevice } from './api/auth';
-import { disableDevice, listDevices, pollAlerts, pollAlertsPost, registerDevice } from './api/push';
+import { checkCsrf } from './lib/csrf';
+import { consumeRateLimit, rateKey } from './lib/ratelimit';
+import { ROUTES } from './routes';
 import { runIngestion } from './collectors/runner';
 import { cairoDateString, cairoHour } from './lib/time';
 import { generateReport } from './analysis/reports';
-
-type Handler = (ctx: Ctx) => Promise<Response>;
-
-interface Route {
-  method: string;
-  pattern: RegExp;
-  handler: Handler;
-  public?: boolean;
-}
-
-const ROUTES: Route[] = [
-  { method: 'GET', pattern: /^\/api\/health$/, handler: health, public: true },
-  { method: 'POST', pattern: /^\/api\/auth\/enroll$/, handler: enroll, public: true },
-  { method: 'POST', pattern: /^\/api\/auth\/logout$/, handler: logout, public: true },
-  { method: 'GET', pattern: /^\/api\/auth\/me$/, handler: me, public: true },
-  { method: 'GET', pattern: /^\/api\/auth\/devices$/, handler: listEnrolledDevices },
-  { method: 'POST', pattern: /^\/api\/auth\/devices\/revoke$/, handler: revokeEnrolledDevice },
-  { method: 'POST', pattern: /^\/api\/auth\/invites$/, handler: createEnrollInvite },
-  { method: 'GET', pattern: /^\/api\/auth\/invites$/, handler: listEnrollInvites },
-  { method: 'POST', pattern: /^\/api\/auth\/invites\/revoke$/, handler: revokeEnrollInvite },
-  { method: 'GET', pattern: /^\/api\/overview$/, handler: overview },
-  { method: 'GET', pattern: /^\/api\/topics$/, handler: listTopics },
-  { method: 'GET', pattern: /^\/api\/topics\/(?<id>\d+)$/, handler: getTopic },
-  { method: 'PATCH', pattern: /^\/api\/topics\/(?<id>\d+)$/, handler: patchTopic },
-  { method: 'POST', pattern: /^\/api\/topics\/(?<id>\d+)\/merge$/, handler: mergeTopics },
-  { method: 'POST', pattern: /^\/api\/topics\/(?<id>\d+)\/split$/, handler: splitTopic },
-  { method: 'GET', pattern: /^\/api\/claims$/, handler: listClaims },
-  { method: 'PATCH', pattern: /^\/api\/claims\/(?<id>\d+)$/, handler: reviewClaim },
-  { method: 'GET', pattern: /^\/api\/items$/, handler: listItems },
-  { method: 'GET', pattern: /^\/api\/content-lab$/, handler: contentLab },
-  { method: 'GET', pattern: /^\/api\/accounts$/, handler: accountsMap },
-  { method: 'GET', pattern: /^\/api\/sources$/, handler: listSources },
-  { method: 'POST', pattern: /^\/api\/sources$/, handler: createSource },
-  { method: 'PATCH', pattern: /^\/api\/sources\/(?<id>\d+)$/, handler: patchSource },
-  { method: 'POST', pattern: /^\/api\/sources\/(?<id>\d+)\/run$/, handler: runSource },
-  { method: 'POST', pattern: /^\/api\/ingest\/run$/, handler: runAllSources },
-  { method: 'GET', pattern: /^\/api\/diagnostics$/, handler: diagnostics },
-  { method: 'GET', pattern: /^\/api\/locations$/, handler: listLocations },
-  { method: 'POST', pattern: /^\/api\/locations$/, handler: createLocation },
-  { method: 'PATCH', pattern: /^\/api\/locations\/(?<id>\d+)$/, handler: patchLocation },
-  { method: 'DELETE', pattern: /^\/api\/locations\/(?<id>\d+)$/, handler: deleteLocation },
-  { method: 'GET', pattern: /^\/api\/alerts$/, handler: listAlerts },
-  { method: 'PATCH', pattern: /^\/api\/alerts\/(?<id>\d+)$/, handler: patchAlert },
-  { method: 'GET', pattern: /^\/api\/reports$/, handler: listReports },
-  { method: 'POST', pattern: /^\/api\/reports$/, handler: createReport },
-  { method: 'GET', pattern: /^\/api\/reports\/(?<id>\d+)$/, handler: getReport },
-  { method: 'POST', pattern: /^\/api\/push\/register$/, handler: registerDevice },
-  { method: 'GET', pattern: /^\/api\/push\/pending$/, handler: pollAlerts, public: true },
-  { method: 'POST', pattern: /^\/api\/push\/pending$/, handler: pollAlertsPost, public: true },
-  { method: 'GET', pattern: /^\/api\/push\/devices$/, handler: listDevices },
-  { method: 'POST', pattern: /^\/api\/push\/disable$/, handler: disableDevice },
-  { method: 'GET', pattern: /^\/api\/settings$/, handler: getSettings },
-  { method: 'PATCH', pattern: /^\/api\/settings$/, handler: patchSettings },
-  { method: 'POST', pattern: /^\/api\/maintenance\/prune$/, handler: runMaintenance }
-];
 
 async function handle(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
@@ -74,7 +14,7 @@ async function handle(request: Request, env: Env): Promise<Response> {
   if (request.method === 'OPTIONS') return harden(new Response(null, { status: 204, headers: CORS_HEADERS }), env);
 
   if (!url.pathname.startsWith('/api/')) {
-    // الواجهة تُخدَم من نفس الـWorker (أصول ثابتة) لضمان نفس الأصل للكوكي والجلسة.
+    // الواجهة تُخدَم من نفس الـWorker (أصول ثابتة) لضمان نفس الأصل للكوكي والاعتماد.
     if (env.ASSETS) return harden(await env.ASSETS.fetch(request), env);
     return harden(json({ error: 'واجهة API فقط، ولا توجد أصول ثابتة مرتبطة.', docs: '/api/health' }, 404), env);
   }
@@ -87,7 +27,17 @@ async function handle(request: Request, env: Env): Promise<Response> {
     const params: Record<string, string> = {};
     for (const [key, value] of Object.entries(match.groups ?? {})) params[key] = value;
 
-    if (!route.public) {
+    // ١) CSRF/الأصل قبل أي معالجة: طلب مغيّر للحالة بلا دليل على أصله يُرفض فورًا.
+    if (route.policy.csrf) {
+      const csrf = checkCsrf(request, url);
+      if (!csrf.ok) {
+        return harden(fail('طلب مرفوض: أصل غير موثوق أو ترويسة حماية مفقودة', 403, `csrf_${csrf.reason}`), env);
+      }
+    }
+
+    // ٢) الاعتماد: افتراضيًا كل مسار يحتاج جهازًا مسجَّلًا، إلا ما نصّت عليه القائمة العامة.
+    let deviceId: number | null = null;
+    if (route.policy.auth === 'device') {
       const auth = await requireAuth(env, request);
       if (!auth.ok) {
         const status = auth.reason === 'not_configured' ? 503 : 401;
@@ -99,6 +49,24 @@ async function handle(request: Request, env: Env): Promise<Response> {
           ),
           env
         );
+      }
+      deviceId = auth.deviceId ?? null;
+    }
+
+    // ٣) حدّ المعدّل المعلن في الجدول. فشل مخزن الحدّ = رفض (فشل مغلق) لا تعطيل صامت.
+    if (route.policy.rateLimit) {
+      const policy = route.policy.rateLimit;
+      let quota;
+      try {
+        quota = await consumeRateLimit(env, policy.bucket, rateKey(request, deviceId), policy.limit, policy.windowMinutes);
+      } catch (error) {
+        console.error('rate limit store failed', policy.bucket, (error as Error).message);
+        return harden(fail('تعذّر التحقق من حدّ المعدّل، حاول بعد قليل', 503, 'rate_limit_unavailable'), env);
+      }
+      if (!quota.allowed) {
+        const response = fail('عدد المحاولات كبير. حاول بعد قليل.', 429, 'rate_limited');
+        response.headers.set('Retry-After', String(quota.retryAfterSeconds));
+        return harden(response, env);
       }
     }
 

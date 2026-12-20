@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { api, setDeviceToken } from '../lib/api';
+import { api } from '../lib/api';
 
 const WORKSPACE_KEY = 'pr.workspace';
 
@@ -145,11 +145,11 @@ export function AccountMenu({
   const [error, setError] = useState<string | null>(null);
 
   const logout = async () => {
+    if (!window.confirm('إخراج هذا الجهاز؟ ستحتاج رابط تسجيل لإدخاله من جديد.')) return;
     setBusy(true);
     setError(null);
     try {
       await api('/api/auth/logout', { method: 'POST' });
-      setDeviceToken(null);
       onLoggedOut();
     } catch (err) {
       setError((err as Error).message);

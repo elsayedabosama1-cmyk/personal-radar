@@ -4,7 +4,6 @@ import { nowIso } from '../lib/time';
 import { generateReport, type ReportKind } from '../analysis/reports';
 import { pruneOldData } from '../analysis/retention';
 import { validateSettings } from '../../shared/settings-rules';
-import { consumeRateLimit, rateKey } from '../lib/ratelimit';
 
 export async function listItems(ctx: Ctx): Promise<Response> {
   const limit = intParam(ctx.url, 'limit', 40, 1, 100);
@@ -122,8 +121,6 @@ export async function getReport(ctx: Ctx): Promise<Response> {
 }
 
 export async function createReport(ctx: Ctx): Promise<Response> {
-  const quota = await consumeRateLimit(ctx.env, 'report-create', rateKey(ctx.req), 12, 60);
-  if (!quota.allowed) return fail('توليد التقارير كثير جدًا. حاول بعد قليل.', 429, 'rate_limited');
   const body = await readJson<{ kind?: ReportKind; periodHours?: number }>(ctx.req);
   const kind: ReportKind = body?.kind && ['morning', 'evening', 'manual'].includes(body.kind) ? body.kind : 'manual';
   const result = await generateReport(ctx.env, kind, body?.periodHours ?? 12);

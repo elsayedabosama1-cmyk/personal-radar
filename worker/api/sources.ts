@@ -3,7 +3,6 @@ import { fail, json, readJson } from '../lib/http';
 import { nowIso } from '../lib/time';
 import { runIngestion } from '../collectors/runner';
 import { BlockedUrlError, assertSafeUrl } from '../lib/ssrf';
-import { consumeRateLimit, rateKey } from '../lib/ratelimit';
 
 export async function listSources(ctx: Ctx): Promise<Response> {
   const rows = await ctx.env.DB.prepare(
@@ -133,9 +132,6 @@ export async function runSource(ctx: Ctx): Promise<Response> {
 }
 
 export async function runAllSources(ctx: Ctx): Promise<Response> {
-  // جمع كل المصادر عملية مكلفة (طلبات خارجية وكتابة في D1): نحدّها لكل طالب.
-  const quota = await consumeRateLimit(ctx.env, 'ingest-run', rateKey(ctx.req), 6, 10);
-  if (!quota.allowed) return fail('تشغيل الجمع كثير جدًا. انتظر دقائق ثم أعد المحاولة.', 429, 'rate_limited');
   const body = await readJson<{ force?: boolean }>(ctx.req);
   const summary = await runIngestion(ctx.env, { force: body?.force ?? true });
   return json(summary);

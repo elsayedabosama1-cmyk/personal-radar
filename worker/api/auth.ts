@@ -17,7 +17,6 @@ import {
   revokeCurrent
 } from '../lib/auth';
 import { extractEnrollCode } from '../../shared/enroll-code';
-import { consumeRateLimit, rateKey } from '../lib/ratelimit';
 
 /** رد يحمل أكثر من كوكي (Set-Cookie متكرر) — لا يكفي كائن headers عادي لذلك. */
 function withCookies(data: unknown, cookies: string[], status = 200): Response {
@@ -135,11 +134,23 @@ export async function listEnrolledDevices(ctx: Ctx): Promise<Response> {
 
 /** إلغاء جهاز: يفقد اعتماده فورًا ويرجع لشاشة القفل. */
 export async function revokeEnrolledDevice(ctx: Ctx): Promise<Response> {
-  const quota = await consumeRateLimit(ctx.env, 'device-revoke', rateKey(ctx.req), 30, 60);
-  if (!quota.allowed) return fail('محاولات كثيرة. حاول بعد قليل.', 429, 'rate_limited');
-  const body = await readJson<{ id?: number }>(ctx.req);
+  const body = await readJson<{ id?: number; confirm?: boolean }>(ctx.req);
   const id = Number(body?.id);
   if (!Number.isInteger(id) || id <= 0) return fail('معرّف الجهاز مطلوب', 400, 'device_id_required');
+  // حماية الاسترجاع: لا نُلغي آخر جهاز نشط إلا بتأكيد صريح ومن وجود طريق استرجاع مُعد.
+  const target = await ctx.env.DB.prepare('SELECT id, revoked FROM devices WHERE id = ?').bind(id).first<{ id: number; revoked: number }>();
+  if (!target) return fail('الجهاز غير موجود', 404, 'device_not_found');
+  if (!target.revoked) {
+    const active = await activeDeviceCount(ctx.env);
+    if (active <= 1) {
+      if (!enrollmentConfigured(ctx.env)) {
+        return fail('لا يوجد طريق استرجاع مُعد: إلغاء آخر جهاز سيقفل التطبيق نهائيًا.', 409, 'no_recovery_route');
+      }
+      if (body?.confirm !== true) {
+        return fail('هذا آخر جهاز مسجَّل. أعد الإرسال مع confirm: true للمتابعة.', 409, 'last_device_confirmation_required');
+      }
+    }
+  }
   const result = await ctx.env.DB.prepare('UPDATE devices SET revoked = 1 WHERE id = ?').bind(id).run();
   if (!result.meta?.changes) return fail('الجهاز غير موجود', 404, 'device_not_found');
   return json({ ok: true, id });
@@ -147,10 +158,6 @@ export async function revokeEnrolledDevice(ctx: Ctx): Promise<Response> {
 
 /** ينشئ رابط تسجيل لمرة واحدة — يتطلب جهازًا مسجَّلًا، فلا يُصدره أحد غير المستخدم. */
 export async function createEnrollInvite(ctx: Ctx): Promise<Response> {
-  const quota = await consumeRateLimit(ctx.env, 'invite-create', rateKey(ctx.req), 10, 60);
-  if (!quota.allowed) {
-    return fail('عدد روابط التسجيل كبير. حاول بعد قليل.', 429, 'rate_limited');
-  }
   const body = await readJson<{ label?: string }>(ctx.req);
   const invite = await createInvite(ctx.env, { label: body?.label ?? null });
   const origin = new URL(ctx.req.url).origin;

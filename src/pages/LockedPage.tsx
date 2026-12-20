@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { api, setDeviceToken } from '../lib/api';
+import { api } from '../lib/api';
 import { deviceLabel } from '../lib/device';
 import { extractEnrollCode } from '../../shared/enroll-code';
 
@@ -27,11 +27,10 @@ export default function LockedPage({
     setBusy(true);
     setError(null);
     try {
-      const result = await api<{ token?: string }>('/api/auth/enroll', {
+      await api('/api/auth/enroll', {
         method: 'POST',
         body: JSON.stringify({ code, label: deviceLabel() })
       });
-      if (result?.token) setDeviceToken(result.token);
       setValue('');
       onSuccess();
     } catch (err) {

@@ -672,6 +672,31 @@ try {
   );
   record('أجهزة: الجهاز الملغى يظهر بحالته', revokedRow.includes('ملغى'));
 
+  // ---------- كاش الخدمة: لا ردود API ولا بيانات خاصة ----------
+  const cacheAudit = await page.evaluate(async () => {
+    const names = await caches.keys();
+    const apiHits = [];
+    for (const name of names) {
+      const cache = await caches.open(name);
+      for (const request of await cache.keys()) {
+        if (request.url.includes('/api/')) apiHits.push(request.url);
+      }
+    }
+    return { names, apiHits };
+  });
+  record('كاش: لا ردود /api داخل Cache Storage', cacheAudit.apiHits.length === 0, cacheAudit.apiHits.slice(0, 2).join(' | '));
+  record('كاش: كاش الخدمة موجود ومحدود', cacheAudit.names.length > 0 && cacheAudit.names.length < 6, `${cacheAudit.names.length} كاش`);
+
+  const storageAudit = await page.evaluate(() => ({
+    keys: Object.keys(localStorage),
+    cookies: document.cookie
+  }));
+  record(
+    'تخزين: لا رمز جهاز في localStorage ولا كوكي مقروء من السكربت',
+    !storageAudit.keys.some((key) => /device|token|session/i.test(key)) && !/pr_device|pr_session/.test(storageAudit.cookies),
+    storageAudit.keys.join(',')
+  );
+
   // ---------- التقارير ----------
   await goto('/reports');
   await clickByText('button', 'تقرير فوري');
