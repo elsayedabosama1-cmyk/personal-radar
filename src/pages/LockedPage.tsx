@@ -45,7 +45,10 @@ export default function LockedPage({
     <div className="login-wrap">
       <div className="card login-card">
         <div className="brand">
-          <div className="brand-mark" aria-hidden="true" />
+          <div className="brand-mark" aria-hidden="true">
+            <span>PR</span>
+            <i />
+          </div>
           <div className="brand-text">
             <b>PERSONAL RADAR</b>
             <span>تطبيق خاص — مقفل</span>
