@@ -12,6 +12,7 @@ import { readTrendSettings, refreshTrend } from '../analysis/trend';
 import { evaluateAlerts } from '../analysis/alerts';
 import { refreshTopicInsights } from '../analysis/insights';
 import { pruneOldData, readRetention, cutoffIso } from '../analysis/retention';
+import { isBlockedUrl, loadBlockedDomains } from '../lib/blocklist';
 
 export interface IngestSummary {
   startedAt: string;
@@ -57,6 +58,8 @@ function isDue(source: SourceRow, force: boolean): boolean {
 export async function storeItems(env: Env, source: SourceRow, rawItems: RawItem[], maxItems: number, windowHours = 48): Promise<number> {
   const locations = prepareLocations(await loadLocations(env.DB));
   const cutoff = cutoffIso(windowHours);
+  // نطاقات محجوبة (مواقع بتعيد تأريخ أخبار قديمة): تُفحص على الرابط النهائي.
+  const blocked = await loadBlockedDomains(env.DB);
   let added = 0;
 
   for (const raw of rawItems.slice(0, maxItems)) {
@@ -65,6 +68,7 @@ export async function storeItems(env: Env, source: SourceRow, rawItems: RawItem[
     const publishedAt = sanitizePublishedAt(raw.publishedAt);
     if (publishedAt && publishedAt < cutoff) continue;
     const targetUrl = unwrapRedirectUrl(raw.url);
+    if (isBlockedUrl(targetUrl, blocked)) continue;
     const canonical = canonicalUrl(targetUrl);
     const contentHash = await sha256Hex(`${canonical}|${raw.title}`);
     const titleHash = await sha256Hex(raw.title.toLowerCase());
