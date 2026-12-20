@@ -107,7 +107,7 @@ export default function ReportsPage() {
             <h2 style={{ margin: 0 }}>معاينة التقرير</h2>
             {openId !== null && body ? (
               <button className="btn" onClick={() => window.print()}>
-                تنزيل PDF
+                طباعة / حفظ PDF
               </button>
             ) : null}
           </div>

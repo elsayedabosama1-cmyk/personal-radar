@@ -57,6 +57,15 @@ export default function App() {
     const timer = window.setInterval(tick, 60_000);
     return () => { cancelled = true; window.clearInterval(timer); };
   }, [auth.authenticated]);
+  const logout = async () => {
+    try {
+      await api('/api/auth/logout', { method: 'POST' });
+      setAuth({ loading: false, authenticated: false, configured: auth.configured, reason: null });
+      setMenuOpen(false);
+    } catch (err) {
+      window.alert(`تعذّر تسجيل الخروج: ${(err as Error).message}`);
+    }
+  };
   const enableNotifications = async () => {
     const result = await requestNotificationPermission();
     if (result === 'granted') setNotifyState('enabled');
@@ -75,7 +84,7 @@ export default function App() {
           <div className="brand-text"><b>PERSONAL RADAR</b><span>منصة الرصد والتحليل الذكي</span></div>
           <button className="sidebar-close" onClick={() => setMenuOpen(false)} aria-label="إغلاق القائمة">×</button>
         </div>
-        <div className="workspace-switch"><span className="workspace-pulse" /><div><b>مساحة الرصد الشخصية</b><small>المحلة الكبرى · مصر</small></div><span className="workspace-chevron">⌄</span></div>
+        <div className="workspace-switch"><span className="workspace-pulse" /><div><b>مساحة الرصد الشخصية</b><small>المحلة الكبرى · مصر</small></div></div>
         {['الرصد', 'التحليل', 'الإدارة'].map((group) => <div className="nav-group" key={group}>
           <div className="nav-caption">{group}</div>
           <nav className="nav">{NAV.filter((item) => item.group === group).map((item) =>
@@ -91,7 +100,7 @@ export default function App() {
               : notifyState === 'unsupported' ? <span className="notification-status">الإشعارات غير مدعومة</span>
               : <button className="notification-button" onClick={enableNotifications}>♧ تفعيل إشعارات المتصفح</button>}
           </div>
-          <div className="profile"><div className="profile-avatar">PR</div><div><b>المستخدم الشخصي</b><small>حساب خاص</small></div><span className="profile-menu">•••</span></div>
+          <div className="profile"><div className="profile-avatar">PR</div><div><b>المستخدم الشخصي</b><small>حساب خاص</small></div><button className="profile-menu" type="button" onClick={logout} aria-label="تسجيل الخروج" title="تسجيل الخروج">خروج</button></div>
         </div>
       </aside>
       <main className="main">
