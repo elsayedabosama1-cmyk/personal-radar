@@ -131,6 +131,11 @@ export default function App() {
       </aside>
 
       <main className="main">
+        <header className="mobile-brandbar">
+          <div className="brand-mark" aria-hidden="true" />
+          <div className="brand-text"><b>PERSONAL RADAR</b><span>مركز الرصد والتحليل</span></div>
+          <span className="live-indicator"><i /> مباشر</span>
+        </header>
         <Routes>
           <Route path="/" element={<RadarPage />} />
           <Route path="/mahalla" element={<MahallaPage />} />
@@ -146,7 +151,7 @@ export default function App() {
       </main>
 
       <nav className="mobile-nav">
-        {NAV.slice(0, 6).map((item) => (
+        {NAV.map((item) => (
           <NavLink key={item.to} to={item.to} end={item.to === '/'} className={({ isActive }) => (isActive ? 'active' : '')}>
             {item.label}
           </NavLink>
