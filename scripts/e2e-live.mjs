@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * فحص النسخة المنشورة فعليًا (read-only): لا يكتب أي بيانات ولا يعدّل شيئًا.
- * التشغيل: node scripts/e2e-live.mjs --base https://... --pass-file <file>
+ * التشغيل: node scripts/e2e-live.mjs --base https://... --pass-file <ملف رمز التسجيل>
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -19,7 +19,7 @@ const argOf = (name, fallback) => {
 
 const BASE = argOf('base', 'https://personal-radar-api.elsayedabosama1.workers.dev').replace(/\/$/, '');
 const PASS_FILE = argOf('pass-file', '/home/sandbox/.pr-app-pass');
-const password = fs.readFileSync(PASS_FILE, 'utf8').trim();
+const enrollCode = fs.readFileSync(PASS_FILE, 'utf8').trim();
 
 const checks = [];
 const screenshots = [];
@@ -49,9 +49,9 @@ try {
   const anon = await call('/api/overview');
   record('النسخة الحيّة: طلب بلا جلسة مرفوض 401', anon.status === 401, `HTTP ${anon.status}`);
 
-  const login = await call('/api/auth/login', { method: 'POST', body: JSON.stringify({ password }) });
-  const cookie = (login.headers.get('set-cookie') ?? '').split(';')[0];
-  record('النسخة الحيّة: الدخول بكلمة المرور الصحيحة', login.status === 200 && cookie.startsWith('pr_session='), `HTTP ${login.status}`);
+  const enrollment = await call('/api/auth/enroll', { method: 'POST', body: JSON.stringify({ code: enrollCode, label: 'فحص النسخة الحيّة' }) });
+  const cookie = (enrollment.headers.get('set-cookie') ?? '').split(';')[0];
+  record('النسخة الحيّة: تسجيل الجهاز برمز التسجيل', enrollment.status === 200 && cookie.startsWith('pr_device='), `HTTP ${enrollment.status}`);
 
   const authed = (route, init = {}) => call(route, { ...init, headers: { Cookie: cookie, ...(init.headers ?? {}) } });
 
@@ -119,9 +119,9 @@ try {
   await page.setViewport({ width: 1280, height: 900 });
   await page.goto(BASE, { waitUntil: 'domcontentloaded' });
   await sleep(1200);
-  record('النسخة الحيّة: شاشة الدخول تظهر', await page.evaluate(() => Boolean(document.querySelector('input[type=password]'))));
+  record('النسخة الحيّة: شاشة القفل تظهر لجهاز غير مسجَّل', await page.evaluate(() => Boolean(document.querySelector('#enroll'))));
 
-  await page.type('input[type=password]', password);
+  await page.type('#enroll', enrollCode);
   await page.keyboard.press('Enter');
   const opened = await (async () => {
     const started = Date.now();
@@ -131,7 +131,7 @@ try {
     }
     return false;
   })();
-  record('النسخة الحيّة: الدخول يفتح التطبيق', opened);
+  record('النسخة الحيّة: التسجيل يفتح التطبيق بلا كلمة مرور', opened);
 
   const ROUTES = [
     ['/', 'الرادار الرئيسي', 'radar'],
@@ -166,17 +166,17 @@ try {
   await page.click('.account-dropdown .dropdown-trigger');
   await sleep(300);
   const menuItems = await page.evaluate(() => [...document.querySelectorAll('.account-dropdown .dropdown-item')].map((el) => (el.textContent ?? '').trim()));
-  record('النسخة الحيّة: قائمة الحساب تعمل', menuItems.some((item) => item.includes('تسجيل الخروج')), `${menuItems.length} عناصر`);
+  record('النسخة الحيّة: قائمة الحساب تعمل', menuItems.some((item) => item.includes('إخراج هذا الجهاز')), `${menuItems.length} عناصر`);
   await page.evaluate(() => {
     const items = [...document.querySelectorAll('.account-dropdown .dropdown-item')];
-    const logout = items.find((el) => (el.textContent ?? '').includes('تسجيل الخروج'));
+    const logout = items.find((el) => (el.textContent ?? '').includes('إخراج هذا الجهاز'));
     if (logout) logout.click();
   });
   await sleep(1500);
-  record('النسخة الحيّة: تسجيل الخروج يرجع لشاشة الدخول', await page.evaluate(() => Boolean(document.querySelector('input[type=password]'))));
+  record('النسخة الحيّة: إخراج الجهاز يرجع لشاشة القفل', await page.evaluate(() => Boolean(document.querySelector('#enroll'))));
 
   // قائمة مساحة العمل على النسخة الحيّة
-  await page.type('input[type=password]', password);
+  await page.type('#enroll', enrollCode);
   await page.keyboard.press('Enter');
   await sleep(2500);
   await page.click('.workspace-dropdown .dropdown-trigger');

@@ -1,8 +1,11 @@
 import type { Env } from '../env';
 import { nowIso } from './time';
 
-const COOKIE = 'pr_session';
-const SESSION_DAYS = 30;
+const SESSION_COOKIE = 'pr_session';
+const DEVICE_COOKIE = 'pr_device';
+const DEVICE_DAYS = 365;
+/** يُمدَّد رمز الجهاز صامتًا كلما استُخدم وقارب على الانتهاء، فلا ينتهي على مستخدم نشط. */
+const RENEW_BELOW_DAYS = 300;
 
 function b64url(bytes: Uint8Array): string {
   let s = '';
@@ -24,11 +27,25 @@ function timingSafeEqualStr(a: string, b: string): boolean {
   return diff === 0;
 }
 
-export async function verifyPassword(env: Env, candidate: string): Promise<boolean> {
-  const expected = env.ADMIN_PASSWORD ?? '';
-  if (!expected) return false;
-  const [a, b] = await Promise.all([sha256Hex(candidate), sha256Hex(expected)]);
-  return timingSafeEqualStr(a, b);
+export function enrollmentConfigured(env: Env): boolean {
+  return Boolean(env.ENROLL_CODE || env.ADMIN_PASSWORD) || env.DEV_NO_AUTH === '1';
+}
+
+/**
+ * مقارنة رمز التسجيل: ENROLL_CODE أساسًا، وADMIN_PASSWORD كرمز احتياطي حتى لا يُقفل
+ * المستخدم خارج تطبيقه لو فقد رابط التسجيل. المقارنة على التجزئة وبزمن ثابت.
+ */
+export async function verifyEnrollCode(env: Env, candidate: string): Promise<boolean> {
+  const secrets = [env.ENROLL_CODE, env.ADMIN_PASSWORD].filter(
+    (value): value is string => typeof value === 'string' && value.length > 0
+  );
+  if (!candidate || secrets.length === 0) return false;
+  const candidateHash = await sha256Hex(candidate);
+  let matched = false;
+  for (const secret of secrets) {
+    if (timingSafeEqualStr(candidateHash, await sha256Hex(secret))) matched = true;
+  }
+  return matched;
 }
 
 export function parseCookies(req: Request): Record<string, string> {
@@ -41,48 +58,119 @@ export function parseCookies(req: Request): Record<string, string> {
   return out;
 }
 
-export async function createSession(env: Env): Promise<{ token: string; cookie: string }> {
-  const raw = b64url(crypto.getRandomValues(new Uint8Array(32)));
-  const tokenHash = await sha256Hex(raw);
-  const expires = new Date(Date.now() + SESSION_DAYS * 86400_000).toISOString();
-  await env.DB.prepare('INSERT INTO sessions (token_hash, created_at, expires_at) VALUES (?, ?, ?)')
-    .bind(tokenHash, nowIso(), expires)
-    .run();
-  const cookie = `${COOKIE}=${raw}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_DAYS * 86400}${
+function cookieHeader(env: Env, name: string, value: string, maxAgeSeconds: number): string {
+  return `${name}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSeconds}${
     env.ENVIRONMENT === 'production' ? '; Secure' : ''
   }`;
-  return { token: raw, cookie };
 }
 
-export function clearCookie(env: Env): string {
-  return `${COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${env.ENVIRONMENT === 'production' ? '; Secure' : ''}`;
+export function deviceCookie(env: Env, token: string): string {
+  return cookieHeader(env, DEVICE_COOKIE, token, DEVICE_DAYS * 86400);
 }
 
-export type AuthResult = { ok: true; mode: 'dev' | 'session' } | { ok: false; reason: string };
+export function clearedCookies(env: Env): string[] {
+  return [cookieHeader(env, DEVICE_COOKIE, '', 0), cookieHeader(env, SESSION_COOKIE, '', 0)];
+}
+
+function deviceExpiry(days = DEVICE_DAYS): string {
+  return new Date(Date.now() + days * 86400_000).toISOString();
+}
+
+export interface DeviceRecord {
+  id: number;
+  token: string;
+  label: string;
+  expiresAt: string;
+}
+
+/** ينشئ جهازًا موثوقًا ويُعيد الرمز الخام مرة واحدة فقط (المخزَّن هو تجزئته). */
+export async function createDevice(
+  env: Env,
+  options: { label?: string | null; userAgent?: string | null } = {}
+): Promise<DeviceRecord> {
+  const token = b64url(crypto.getRandomValues(new Uint8Array(32)));
+  const tokenHash = await sha256Hex(token);
+  const expiresAt = deviceExpiry();
+  const label = (options.label ?? '').trim().slice(0, 80) || 'جهاز';
+  const userAgent = (options.userAgent ?? '').slice(0, 300);
+  const result = await env.DB.prepare(
+    'INSERT INTO devices (token_hash, label, user_agent, created_at, expires_at) VALUES (?, ?, ?, ?, ?)'
+  )
+    .bind(tokenHash, label, userAgent, nowIso(), expiresAt)
+    .run();
+  return { id: Number(result.meta?.last_row_id ?? 0), token, label, expiresAt };
+}
+
+export type AuthResult =
+  | { ok: true; mode: 'dev' | 'device' | 'session'; deviceId?: number }
+  | { ok: false; reason: string };
+
+function bearerToken(req: Request): string | null {
+  const header = req.headers.get('Authorization') ?? '';
+  const match = /^Bearer\s+(.+)$/i.exec(header.trim());
+  if (match && match[1].trim()) return match[1].trim();
+  const alt = (req.headers.get('X-Device-Token') ?? '').trim();
+  return alt || null;
+}
 
 export async function requireAuth(env: Env, req: Request): Promise<AuthResult> {
   const host = new URL(req.url).hostname;
   const isLocalHost = host === 'localhost' || host === '127.0.0.1' || host === '::1';
-  // السماح بدون جلسة للتطوير المحلي فقط، وعلى المضيف المحلي فقط.
+  // السماح بدون اعتماد للتطوير المحلي فقط، وعلى المضيف المحلي فقط.
   if (env.DEV_NO_AUTH === '1' && isLocalHost) return { ok: true, mode: 'dev' };
-  if (!env.ADMIN_PASSWORD) return { ok: false, reason: 'not_configured' };
-  const token = parseCookies(req)[COOKIE];
-  if (!token) return { ok: false, reason: 'missing_session' };
-  const tokenHash = await sha256Hex(token);
-  const row = await env.DB.prepare('SELECT id, expires_at, revoked FROM sessions WHERE token_hash = ?')
-    .bind(tokenHash)
-    .first<{ id: number; expires_at: string; revoked: number }>();
-  if (!row || row.revoked) return { ok: false, reason: 'invalid_session' };
-  if (new Date(row.expires_at).getTime() < Date.now()) return { ok: false, reason: 'expired_session' };
-  await env.DB.prepare('UPDATE sessions SET last_seen_at = ? WHERE id = ?').bind(nowIso(), row.id).run();
-  return { ok: true, mode: 'session' };
+  if (!enrollmentConfigured(env)) return { ok: false, reason: 'not_configured' };
+
+  const cookies = parseCookies(req);
+  const deviceToken = bearerToken(req) ?? cookies[DEVICE_COOKIE] ?? null;
+
+  if (deviceToken) {
+    const tokenHash = await sha256Hex(deviceToken);
+    const row = await env.DB.prepare('SELECT id, expires_at, revoked FROM devices WHERE token_hash = ?')
+      .bind(tokenHash)
+      .first<{ id: number; expires_at: string; revoked: number }>();
+    if (row && !row.revoked) {
+      const remainingDays = (new Date(row.expires_at).getTime() - Date.now()) / 86400_000;
+      if (remainingDays <= 0) return { ok: false, reason: 'expired_device' };
+      if (remainingDays < RENEW_BELOW_DAYS) {
+        await env.DB.prepare('UPDATE devices SET expires_at = ?, last_seen_at = ? WHERE id = ?')
+          .bind(deviceExpiry(), nowIso(), row.id)
+          .run();
+      } else {
+        await env.DB.prepare('UPDATE devices SET last_seen_at = ? WHERE id = ?').bind(nowIso(), row.id).run();
+      }
+      return { ok: true, mode: 'device', deviceId: row.id };
+    }
+    // رمز جهاز غير صالح: نكمل للجلسة القديمة إن وُجدت (ترقية سلسة لمن كان داخلًا قبل هذا التغيير).
+  }
+
+  const sessionToken = cookies[SESSION_COOKIE];
+  if (sessionToken) {
+    const tokenHash = await sha256Hex(sessionToken);
+    const row = await env.DB.prepare('SELECT id, expires_at, revoked FROM sessions WHERE token_hash = ?')
+      .bind(tokenHash)
+      .first<{ id: number; expires_at: string; revoked: number }>();
+    if (!row || row.revoked) return { ok: false, reason: 'invalid_session' };
+    if (new Date(row.expires_at).getTime() < Date.now()) return { ok: false, reason: 'expired_session' };
+    await env.DB.prepare('UPDATE sessions SET last_seen_at = ? WHERE id = ?').bind(nowIso(), row.id).run();
+    return { ok: true, mode: 'session' };
+  }
+
+  return { ok: false, reason: 'missing_session' };
 }
 
-export async function revokeSession(env: Env, req: Request): Promise<void> {
-  const token = parseCookies(req)[COOKIE];
-  if (!token) return;
-  const tokenHash = await sha256Hex(token);
-  await env.DB.prepare('UPDATE sessions SET revoked = 1 WHERE token_hash = ?').bind(tokenHash).run();
+/** يلغي اعتماد الطلب الحالي: رمز الجهاز (وكوكي الجلسة القديمة إن وُجد). */
+export async function revokeCurrent(env: Env, req: Request): Promise<void> {
+  const cookies = parseCookies(req);
+  const deviceToken = bearerToken(req) ?? cookies[DEVICE_COOKIE] ?? null;
+  if (deviceToken) {
+    const tokenHash = await sha256Hex(deviceToken);
+    await env.DB.prepare('UPDATE devices SET revoked = 1 WHERE token_hash = ?').bind(tokenHash).run();
+  }
+  const sessionToken = cookies[SESSION_COOKIE];
+  if (sessionToken) {
+    const tokenHash = await sha256Hex(sessionToken);
+    await env.DB.prepare('UPDATE sessions SET revoked = 1 WHERE token_hash = ?').bind(tokenHash).run();
+  }
 }
 
 export async function rateLimitLogin(env: Env, ip: string): Promise<{ allowed: boolean; retryAfterMinutes: number }> {

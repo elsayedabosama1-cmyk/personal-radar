@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
-import { api, apiHealth, UNAUTHORIZED_EVENT } from './lib/api';
+import { api, apiHealth, setDeviceToken, UNAUTHORIZED_EVENT } from './lib/api';
 import { notificationSupport, notifyNewAlerts, requestNotificationPermission, type AlertLike } from './lib/notifications';
 import { AccountMenu, WorkspaceMenu, useWorkspace, type WorkspaceKey } from './components/Menus';
 import RadarPage from './pages/RadarPage';
@@ -14,7 +14,9 @@ import SourcesPage from './pages/SourcesPage';
 import DictionaryPage from './pages/DictionaryPage';
 import SettingsPage from './pages/SettingsPage';
 import DiagnosticsPage from './pages/DiagnosticsPage';
-import LoginPage from './pages/LoginPage';
+import LockedPage from './pages/LockedPage';
+import { deviceLabel } from './lib/device';
+import { extractEnrollCode } from '../shared/enroll-code';
 
 const NAV = [
   { to: '/', label: 'الرادار الرئيسي', icon: '◈', group: 'الرصد' },
@@ -53,6 +55,7 @@ function healthLabel(ok: boolean, readiness: string | null): HealthState {
 export default function App() {
   const [auth, setAuth] = useState<AuthState>({ loading: true, authenticated: false, configured: true, reason: null, mode: null });
   const [menuOpen, setMenuOpen] = useState(false);
+  const [enrollError, setEnrollError] = useState<string | null>(null);
   const [health, setHealth] = useState<HealthState>({ tone: 'checking', label: 'جارٍ التحقق من الحالة…' });
   const location = useLocation();
   const navigate = useNavigate();
@@ -73,8 +76,31 @@ export default function App() {
       .catch(() => setAuth({ loading: false, authenticated: false, configured: true, reason: 'network', mode: null }));
   }, []);
 
+  // أول تشغيل: لو وصل المستخدم برابط تسجيل (#enroll=…) نسجّل الجهاز صامتًا ثم نفتح التطبيق،
+  // وننظّف الرابط من شريط العنوان حتى لا يبقى السر في السجل أو في لقطة شاشة.
   useEffect(() => {
-    check();
+    let cancelled = false;
+    const boot = async () => {
+      const code = extractEnrollCode(window.location.hash || window.location.search);
+      if (code) {
+        try {
+          const result = await api<{ token?: string }>('/api/auth/enroll', {
+            method: 'POST',
+            body: JSON.stringify({ code, label: deviceLabel() })
+          });
+          if (result?.token) setDeviceToken(result.token);
+          if (!cancelled) setEnrollError(null);
+        } catch (err) {
+          if (!cancelled) setEnrollError((err as Error).message);
+        }
+        window.history.replaceState(null, '', window.location.pathname);
+      }
+      if (!cancelled) check();
+    };
+    boot();
+    return () => {
+      cancelled = true;
+    };
   }, [check]);
 
   // أي رد 401 من أي شاشة يعيد التحقق من الجلسة، فترجع الواجهة لشاشة الدخول بدل عرض أخطاء متفرقة.
@@ -146,13 +172,13 @@ export default function App() {
     return (
       <div className="login-wrap">
         <div className="card login-card">
-          <div className="loading"><span className="spinner" /><span>جارٍ التحقق من الجلسة…</span></div>
+          <div className="loading"><span className="spinner" /><span>جارٍ التحقق من اعتماد الجهاز…</span></div>
         </div>
       </div>
     );
   }
   if (!auth.authenticated) {
-    return <LoginPage onSuccess={check} reason={auth.reason} configured={auth.configured} />;
+    return <LockedPage onSuccess={check} configured={auth.configured} initialError={enrollError} />;
   }
 
   return (

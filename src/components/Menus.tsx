@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { api } from '../lib/api';
+import { api, setDeviceToken } from '../lib/api';
 
 const WORKSPACE_KEY = 'pr.workspace';
 
@@ -149,6 +149,7 @@ export function AccountMenu({
     setError(null);
     try {
       await api('/api/auth/logout', { method: 'POST' });
+      setDeviceToken(null);
       onLoggedOut();
     } catch (err) {
       setError((err as Error).message);
@@ -210,8 +211,8 @@ export function AccountMenu({
           </button>
           <button type="button" role="menuitem" className="dropdown-item danger" onClick={logout} disabled={busy}>
             <span>
-              <b>{busy ? 'جارٍ تسجيل الخروج…' : 'تسجيل الخروج'}</b>
-              <small>إنهاء الجلسة على هذا الجهاز</small>
+              <b>{busy ? 'جارٍ إخراج الجهاز…' : 'إخراج هذا الجهاز'}</b>
+              <small>يمسح اعتماد هذا الجهاز؛ لتسجيله من جديد الصق رابط التسجيل</small>
             </span>
           </button>
           {error ? <div className="dropdown-error">{error}</div> : null}

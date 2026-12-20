@@ -7,7 +7,7 @@ import { createSource, listSources, patchSource, runAllSources, runSource } from
 import { diagnostics } from './api/diagnostics';
 import { createLocation, deleteLocation, listLocations, patchLocation } from './api/locations';
 import { accountsMap, contentLab, createReport, getReport, getSettings, listAlerts, listClaims, listItems, listReports, patchAlert, patchSettings, runMaintenance } from './api/library';
-import { login, logout, me } from './api/auth';
+import { enroll, listEnrolledDevices, logout, me, revokeEnrolledDevice } from './api/auth';
 import { disableDevice, listDevices, pollAlerts, registerDevice } from './api/push';
 import { runIngestion } from './collectors/runner';
 import { cairoDateString, cairoHour } from './lib/time';
@@ -24,9 +24,11 @@ interface Route {
 
 const ROUTES: Route[] = [
   { method: 'GET', pattern: /^\/api\/health$/, handler: health, public: true },
-  { method: 'POST', pattern: /^\/api\/auth\/login$/, handler: login, public: true },
+  { method: 'POST', pattern: /^\/api\/auth\/enroll$/, handler: enroll, public: true },
   { method: 'POST', pattern: /^\/api\/auth\/logout$/, handler: logout, public: true },
   { method: 'GET', pattern: /^\/api\/auth\/me$/, handler: me, public: true },
+  { method: 'GET', pattern: /^\/api\/auth\/devices$/, handler: listEnrolledDevices },
+  { method: 'POST', pattern: /^\/api\/auth\/devices\/revoke$/, handler: revokeEnrolledDevice },
   { method: 'GET', pattern: /^\/api\/overview$/, handler: overview },
   { method: 'GET', pattern: /^\/api\/topics$/, handler: listTopics },
   { method: 'GET', pattern: /^\/api\/topics\/(?<id>\d+)$/, handler: getTopic },
@@ -85,7 +87,7 @@ async function handle(request: Request, env: Env): Promise<Response> {
       if (!auth.ok) {
         const status = auth.reason === 'not_configured' ? 503 : 401;
         return fail(
-          auth.reason === 'not_configured' ? 'لم يتم إعداد تسجيل الدخول بعد (ADMIN_PASSWORD)' : 'جلسة غير صالحة أو منتهية',
+          auth.reason === 'not_configured' ? 'لم يتم إعداد تسجيل الأجهزة بعد (ENROLL_CODE)' : 'هذا الجهاز غير مسجَّل أو اعتماده منتهٍ',
           status,
           auth.reason
         );

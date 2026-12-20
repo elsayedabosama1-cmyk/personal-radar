@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import puppeteer from 'puppeteer-core';
-import { chromePath, login, PASSWORD, prepareDatabase, startServer } from './lib/harness.mjs';
+import { chromePath, ENROLL_CODE, prepareDatabase, startServer } from './lib/harness.mjs';
 
 const ROOT = path.resolve(new URL('.', import.meta.url).pathname, '..');
 const OUT = process.env.PR_ARTIFACTS_DIR ?? '/downloads/e2e';
@@ -117,9 +117,9 @@ async function goto(route, { expectApp = true } = {}) {
 
 async function loginAs() {
   await page.goto(base, { waitUntil: 'domcontentloaded' });
-  const hasPassword = await waitFor(() => Boolean(document.querySelector('input[type=password]')), 8000);
-  if (!hasPassword) return;
-  await page.type('input[type=password]', PASSWORD);
+  const locked = await waitFor(() => Boolean(document.querySelector('#enroll')), 8000);
+  if (!locked) return;
+  await page.type('#enroll', ENROLL_CODE);
   await page.keyboard.press('Enter');
   await waitFor(() => Boolean(document.querySelector('.app-shell')), 12_000);
 }
@@ -191,17 +191,52 @@ try {
   await page.goto(base, { waitUntil: 'domcontentloaded' });
   await sleep(600);
 
-  // ---------- الدخول ----------
-  const loginVisible = await page.evaluate(() => Boolean(document.querySelector('input[type=password]')));
-  record('دخول: شاشة الدخول تظهر لزائر بلا جلسة', loginVisible);
+  // ---------- القفل والتسجيل ----------
+  const lockedVisible = await page.evaluate(() => Boolean(document.querySelector('#enroll')));
+  record('قفل: جهاز غير مسجَّل يرى شاشة القفل لا التطبيق', lockedVisible);
+  record('قفل: لا توجد شاشة كلمة مرور', !(await page.evaluate(() => Boolean(document.querySelector('input[type=password]')))));
+  const apiBlocked = await page.evaluate(async () => (await fetch('/api/overview', { credentials: 'include' })).status);
+  record('قفل: /api يرفض الجهاز غير المسجَّل', apiBlocked === 401, `HTTP ${apiBlocked}`);
 
-  // كلمة المرور الخاطئة وحد المحاولات مغطّاة على مستوى الـAPI في اختبارات التكامل،
-  // وهنا نتحقق من مسار الدخول الصحيح في الواجهة فقط حتى لا يستهلك حد المحاولات التشغيل.
-  await page.click('input[type=password]', { clickCount: 3 });
-  await page.type('input[type=password]', PASSWORD);
+  // رمز خاطئ مرة واحدة فقط هنا (حد المحاولات ٥ لكل ١٥ دقيقة، والاختبار المتكرر يستهلكه).
+  await page.type('#enroll', 'رمز-خاطئ-للاتختبار');
+  await page.keyboard.press('Enter');
+  const wrongShown = await waitFor(() => Boolean(document.querySelector('.error-box')), 8000);
+  const wrongMsg = await text('.error-box');
+  const stillLocked = await page.evaluate(() => Boolean(document.querySelector('#enroll')));
+  record('تسجيل: رمز خاطئ يُظهر رسالة ولا يفتح التطبيق', wrongShown && stillLocked && Boolean(wrongMsg), wrongMsg.slice(0, 60));
+
+  await page.click('#enroll');
+  await page.keyboard.down('Control');
+  await page.keyboard.press('KeyA');
+  await page.keyboard.up('Control');
+  await page.keyboard.press('Backspace');
+  await page.type('#enroll', ENROLL_CODE);
   await page.keyboard.press('Enter');
   const opened = await waitFor(() => Boolean(document.querySelector('.app-shell')), 12_000);
-  record('دخول: كلمة صحيحة تفتح التطبيق', opened, opened ? '' : await text('.error-box'));
+  record('تسجيل: رمز صحيح يفتح التطبيق بلا كلمة مرور', opened, opened ? '' : await text('.error-box'));
+
+  // رابط التسجيل الكامل (‎#enroll=…) في متصفح نظيف: يفتح التطبيق مباشرة ويُنظّف الرابط.
+  const freshContext = browser.createBrowserContext
+    ? await browser.createBrowserContext()
+    : await browser.createIncognitoBrowserContext();
+  const freshPage = await freshContext.newPage();
+  try {
+    await freshPage.goto(`${base}/#enroll=${encodeURIComponent(ENROLL_CODE)}`, { waitUntil: 'domcontentloaded' });
+    const linkOpened = await (async () => {
+      const started = Date.now();
+      while (Date.now() - started < 12_000) {
+        if (await freshPage.evaluate(() => Boolean(document.querySelector('.app-shell')))) return true;
+        await sleep(150);
+      }
+      return false;
+    })();
+    const cleanedUrl = freshPage.url();
+    record('تسجيل: رابط التسجيل يفتح التطبيق على جهاز جديد', linkOpened);
+    record('تسجيل: الرمز يُنظَّف من شريط العنوان بعد التسجيل', !cleanedUrl.includes('enroll='), cleanedUrl.replace(base, ''));
+  } finally {
+    await freshContext.close();
+  }
 
   // ---------- الصفحات: العنوان + الأخطاء + العناصر المحجوبة ----------
   for (const route of ROUTES) {
@@ -272,11 +307,11 @@ try {
     items: [...document.querySelectorAll('.account-dropdown .dropdown-item')].map((el) => (el.textContent ?? '').trim())
   }));
   record(
-    'الحساب: القائمة تُفتح وتحتوي الإعدادات والتغطية وتسجيل الخروج',
+    'الحساب: القائمة تُفتح وتحتوي الإعدادات والتغطية وإخراج الجهاز',
     accountMenu.open &&
       accountMenu.items.some((item) => item.includes('الإعدادات')) &&
       accountMenu.items.some((item) => item.includes('سجل الأخطاء')) &&
-      accountMenu.items.some((item) => item.includes('تسجيل الخروج')),
+      accountMenu.items.some((item) => item.includes('إخراج هذا الجهاز')),
     accountMenu.items.length ? `${accountMenu.items.length} عناصر` : 'فارغة'
   );
   await clickByText('.account-dropdown .dropdown-item', 'الإعدادات');
@@ -284,11 +319,11 @@ try {
   record('الحساب: عنصر الإعدادات يفتح شاشتها', (await page.evaluate(() => location.pathname)) === '/settings');
 
   await page.click('.account-dropdown .dropdown-trigger');
-  await clickByText('.account-dropdown .dropdown-item', 'تسجيل الخروج');
-  const loggedOut = await waitFor(() => Boolean(document.querySelector('input[type=password]')), 8000);
-  record('الحساب: تسجيل الخروج يُنهي الجلسة ويرجع لشاشة الدخول', loggedOut);
+  await clickByText('.account-dropdown .dropdown-item', 'إخراج هذا الجهاز');
+  const loggedOut = await waitFor(() => Boolean(document.querySelector('#enroll')), 8000);
+  record('الحساب: إخراج الجهاز يُلغي اعتماده ويرجع لشاشة القفل', loggedOut);
   await loginAs();
-  record('دخول: الدخول مرة أخرى بعد الخروج يعمل', await waitFor(() => Boolean(document.querySelector('.app-shell')), 8000));
+  record('تسجيل: التسجيل من جديد بعد إخراج الجهاز يعمل', await waitFor(() => Boolean(document.querySelector('.app-shell')), 8000));
 
   // ---------- إشعارات المتصفح ----------
   const notifyButton = await page.$('.notification-button');
@@ -577,21 +612,26 @@ try {
   record('سيرفر: خطأ 500 يُعرض للمستخدم بلا انهيار', serverError.shell && serverError.error.includes('خطأ في الخادم'), serverError.error.slice(0, 60));
   interceptMode = null;
 
-  // ---------- انتهاء الجلسة ----------
-  const cookies = await page.cookies();
-  for (const cookie of cookies) {
-    if (cookie.name === 'pr_session') await page.deleteCookie({ name: cookie.name, domain: cookie.domain, path: cookie.path });
+  // ---------- فقد الاعتماد: قفل الجهاز ثم تسجيله من جديد ----------
+  await page.evaluate(() => window.localStorage.removeItem('pr_device_token'));
+  for (const cookie of await page.cookies()) {
+    if (cookie.name === 'pr_device' || cookie.name === 'pr_session') {
+      await page.deleteCookie({ name: cookie.name, domain: cookie.domain, path: cookie.path });
+    }
   }
   await goto('/sources', { expectApp: false });
   await sleep(1500);
-  record('جلسة: حذف الكوكي يُرجع لشاشة الدخول', await page.evaluate(() => Boolean(document.querySelector('input[type=password]'))));
+  record('قفل: مسح اعتماد الجهاز (كوكي + تخزين) يُرجع شاشة القفل', await page.evaluate(() => Boolean(document.querySelector('#enroll'))));
 
-  await page.setCookie({ name: 'pr_session', value: 'invalid-token-e2e', domain: new URL(base).hostname, path: '/' });
+  await page.setCookie({ name: 'pr_device', value: 'invalid-token-e2e', domain: new URL(base).hostname, path: '/' });
   await goto('/topics', { expectApp: false });
   await sleep(1500);
-  record('جلسة: رمز جلسة تالف يُرجع لشاشة الدخول', await page.evaluate(() => Boolean(document.querySelector('input[type=password]'))));
+  record('قفل: رمز جهاز تالف يُرجع شاشة القفل', await page.evaluate(() => Boolean(document.querySelector('#enroll'))));
+
+  // حذف الكوكي وحده لا يقفل الجهاز: رمز الجهاز في التخزين المحلي يبقى صالحًا (احتياطي للـWebView).
+  await page.evaluate(() => window.localStorage.removeItem('pr_device_token'));
   await loginAs();
-  record('جلسة: الدخول من جديد يستعيد التطبيق', await waitFor(() => Boolean(document.querySelector('.app-shell')), 10_000));
+  record('تسجيل: التسجيل من جديد يستعيد التطبيق', await waitFor(() => Boolean(document.querySelector('.app-shell')), 10_000));
 
   // ---------- الموبايل: القائمة والأهداف اللمسية ----------
   await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });

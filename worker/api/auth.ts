@@ -1,35 +1,128 @@
 import type { Ctx } from '../env';
 import { fail, json, readJson } from '../lib/http';
-import { clearCookie, createSession, rateLimitLogin, recordLoginAttempt, requireAuth, revokeSession, verifyPassword } from '../lib/auth';
+import {
+  clearedCookies,
+  createDevice,
+  deviceCookie,
+  enrollmentConfigured,
+  rateLimitLogin,
+  recordLoginAttempt,
+  requireAuth,
+  revokeCurrent,
+  verifyEnrollCode
+} from '../lib/auth';
+import { extractEnrollCode } from '../../shared/enroll-code';
 
-export async function login(ctx: Ctx): Promise<Response> {
-  const body = await readJson<{ password?: string }>(ctx.req);
-  if (!body?.password) return fail('كلمة المرور مطلوبة', 400, 'password_required');
-  if (!ctx.env.ADMIN_PASSWORD) return fail('لم يتم إعداد كلمة المرور على الخادم (ADMIN_PASSWORD)', 503, 'not_configured');
+/** رد يحمل أكثر من كوكي (Set-Cookie متكرر) — لا يكفي كائن headers عادي لذلك. */
+function withCookies(data: unknown, cookies: string[], status = 200): Response {
+  const headers = new Headers({ 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+  for (const cookie of cookies) headers.append('Set-Cookie', cookie);
+  return new Response(JSON.stringify(data), { status, headers });
+}
+
+/**
+ * تسجيل جهاز: يقبل رمز التسجيل أو رابط التسجيل كاملًا، ويُصدر رمز جهاز طويل الأمد.
+ * هذا هو المسار الوحيد لإصدار اعتماد؛ لا توجد كلمة مرور على شاشة الدخول بعد الآن.
+ */
+export async function enroll(ctx: Ctx): Promise<Response> {
+  const body = await readJson<{ code?: string; label?: string }>(ctx.req);
+  const code = extractEnrollCode(body?.code ?? '');
+  if (!code) return fail('رمز التسجيل مطلوب', 400, 'code_required');
+  if (!enrollmentConfigured(ctx.env)) {
+    return fail('التسجيل غير مُعد على الخادم بعد (ENROLL_CODE)', 503, 'not_configured');
+  }
 
   const ip = ctx.req.headers.get('CF-Connecting-IP') ?? 'unknown';
   const limit = await rateLimitLogin(ctx.env, ip);
   if (!limit.allowed) return fail('محاولات كثيرة. حاول بعد ١٥ دقيقة.', 429, 'rate_limited');
 
-  const ok = await verifyPassword(ctx.env, body.password);
+  const ok = await verifyEnrollCode(ctx.env, code);
   await recordLoginAttempt(ctx.env, ip, ok);
-  if (!ok) return fail('كلمة المرور غير صحيحة', 401, 'invalid_credentials');
+  if (!ok) return fail('رمز التسجيل غير صحيح', 401, 'invalid_code');
 
-  const session = await createSession(ctx.env);
-  return json({ ok: true }, 200, { 'Set-Cookie': session.cookie });
+  const device = await createDevice(ctx.env, {
+    label: body?.label ?? null,
+    userAgent: ctx.req.headers.get('User-Agent')
+  });
+  return withCookies(
+    { ok: true, device_id: device.id, token: device.token, expires_at: device.expiresAt },
+    [deviceCookie(ctx.env, device.token)]
+  );
 }
 
 export async function logout(ctx: Ctx): Promise<Response> {
-  await revokeSession(ctx.env, ctx.req);
-  return json({ ok: true }, 200, { 'Set-Cookie': clearCookie(ctx.env) });
+  await revokeCurrent(ctx.env, ctx.req);
+  return withCookies({ ok: true }, clearedCookies(ctx.env));
 }
 
 export async function me(ctx: Ctx): Promise<Response> {
   const auth = await requireAuth(ctx.env, ctx.req);
+  const cookies: string[] = [];
+  let mode: string | null = auth.ok ? auth.mode : null;
+  let token: string | null = null;
+
+  // ترقية صامتة: من كان داخلًا بجلسة قديمة يحصل على اعتماد جهاز طويل الأمد بلا أي إجراء منه.
+  if (auth.ok && auth.mode === 'session') {
+    const device = await createDevice(ctx.env, {
+      label: 'جهاز (ترقية تلقائية)',
+      userAgent: ctx.req.headers.get('User-Agent')
+    });
+    cookies.push(deviceCookie(ctx.env, device.token));
+    token = device.token;
+    mode = 'device';
+  }
+
+  return withCookies(
+    {
+      authenticated: auth.ok,
+      mode,
+      reason: auth.ok ? null : auth.reason,
+      configured: enrollmentConfigured(ctx.env),
+      device_id: auth.ok && auth.mode === 'device' ? auth.deviceId ?? null : null,
+      token
+    },
+    cookies
+  );
+}
+
+/** قائمة الأجهزة المسجَّلة (بلا أي سرّ: التجزئة لا تُعاد أبدًا). */
+export async function listEnrolledDevices(ctx: Ctx): Promise<Response> {
+  const auth = await requireAuth(ctx.env, ctx.req);
+  const currentId = auth.ok ? auth.deviceId ?? null : null;
+  const rows = await ctx.env.DB.prepare(
+    `SELECT id, label, user_agent, created_at, last_seen_at, expires_at, revoked
+       FROM devices
+      ORDER BY (revoked = 1), COALESCE(last_seen_at, created_at) DESC
+      LIMIT 50`
+  ).all<{
+    id: number;
+    label: string | null;
+    user_agent: string | null;
+    created_at: string;
+    last_seen_at: string | null;
+    expires_at: string;
+    revoked: number;
+  }>();
   return json({
-    authenticated: auth.ok,
-    mode: auth.ok ? auth.mode : null,
-    reason: auth.ok ? null : auth.reason,
-    configured: Boolean(ctx.env.ADMIN_PASSWORD) || ctx.env.DEV_NO_AUTH === '1'
+    devices: (rows.results ?? []).map((row) => ({
+      id: row.id,
+      label: row.label ?? 'جهاز',
+      user_agent: row.user_agent ?? '',
+      created_at: row.created_at,
+      last_seen_at: row.last_seen_at,
+      expires_at: row.expires_at,
+      revoked: Boolean(row.revoked),
+      current: row.id === currentId
+    }))
   });
+}
+
+/** إلغاء جهاز: يفقد اعتماده فورًا ويرجع لشاشة القفل. */
+export async function revokeEnrolledDevice(ctx: Ctx): Promise<Response> {
+  const body = await readJson<{ id?: number }>(ctx.req);
+  const id = Number(body?.id);
+  if (!Number.isInteger(id) || id <= 0) return fail('معرّف الجهاز مطلوب', 400, 'device_id_required');
+  const result = await ctx.env.DB.prepare('UPDATE devices SET revoked = 1 WHERE id = ?').bind(id).run();
+  if (!result.meta?.changes) return fail('الجهاز غير موجود', 404, 'device_not_found');
+  return json({ ok: true, id });
 }
