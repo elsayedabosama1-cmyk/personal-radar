@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { NavLink, Route, Routes } from 'react-router-dom';
+import { NavLink, Route, Routes, useLocation } from 'react-router-dom';
 import { api } from './lib/api';
 import { notificationSupport, notifyNewAlerts, requestNotificationPermission, type AlertLike } from './lib/notifications';
 import RadarPage from './pages/RadarPage';
@@ -15,143 +15,104 @@ import SettingsPage from './pages/SettingsPage';
 import LoginPage from './pages/LoginPage';
 
 const NAV = [
-  { to: '/', label: 'الرادار الرئيسي' },
-  { to: '/mahalla', label: 'نبض المحلة' },
-  { to: '/topics', label: 'القضايا' },
-  { to: '/content', label: 'مختبر المحتوى' },
-  { to: '/accounts', label: 'خريطة الحسابات' },
-  { to: '/reports', label: 'التقرير الذكي' },
-  { to: '/sources', label: 'المصادر' },
-  { to: '/dictionary', label: 'قاموس المناطق' },
-  { to: '/settings', label: 'الإعدادات' }
+  { to: '/', label: 'الرادار الرئيسي', icon: '◈', group: 'الرصد' },
+  { to: '/mahalla', label: 'نبض المحلة', icon: '⌖', group: 'الرصد' },
+  { to: '/topics', label: 'القضايا', icon: '▤', group: 'الرصد' },
+  { to: '/content', label: 'مختبر المحتوى', icon: '✳', group: 'التحليل' },
+  { to: '/accounts', label: 'خريطة الحسابات', icon: '◎', group: 'التحليل' },
+  { to: '/reports', label: 'التقرير الذكي', icon: '▧', group: 'التحليل' },
+  { to: '/sources', label: 'مصادر الرصد', icon: '⌁', group: 'الإدارة' },
+  { to: '/dictionary', label: 'قاموس المناطق', icon: '⌗', group: 'الإدارة' },
+  { to: '/settings', label: 'الإعدادات', icon: '⚙', group: 'الإدارة' }
 ];
-
-interface AuthState {
-  loading: boolean;
-  authenticated: boolean;
-  configured: boolean;
-  reason: string | null;
-}
+interface AuthState { loading: boolean; authenticated: boolean; configured: boolean; reason: string | null; }
 
 export default function App() {
   const [auth, setAuth] = useState<AuthState>({ loading: true, authenticated: false, configured: true, reason: null });
-
+  const [menuOpen, setMenuOpen] = useState(false);
+  const location = useLocation();
+  const active = NAV.find((item) => item.to === location.pathname) ?? NAV.find((item) => item.to === '/topics')!;
   const check = () => {
     api<{ authenticated: boolean; configured: boolean; reason: string | null }>('/api/auth/me')
       .then((data) => setAuth({ loading: false, authenticated: data.authenticated, configured: data.configured, reason: data.reason }))
       .catch(() => setAuth({ loading: false, authenticated: false, configured: true, reason: 'network' }));
   };
-
   useEffect(check, []);
-
   const [notifyState, setNotifyState] = useState<'unknown' | 'enabled' | 'denied' | 'unsupported'>('unknown');
-
   useEffect(() => {
     const support = notificationSupport();
-    if (support !== 'supported') {
-      setNotifyState(support === 'denied' ? 'denied' : 'unsupported');
-      return;
-    }
+    if (support !== 'supported') { setNotifyState(support === 'denied' ? 'denied' : 'unsupported'); return; }
     setNotifyState(Notification.permission === 'granted' ? 'enabled' : 'unknown');
   }, []);
-
-  // تحديث دوري للتنبيهات وإشعار محلي عند وصول تنبيه جديد (أثناء فتح التطبيق).
   useEffect(() => {
     if (!auth.authenticated) return;
     let cancelled = false;
     const tick = async () => {
-      try {
-        const data = await api<{ alerts: AlertLike[] }>('/api/alerts');
-        if (!cancelled) await notifyNewAlerts(data.alerts ?? []);
-      } catch {
-        /* تجاهل أخطاء الشبكة المؤقتة */
-      }
+      try { const data = await api<{ alerts: AlertLike[] }>('/api/alerts'); if (!cancelled) await notifyNewAlerts(data.alerts ?? []); }
+      catch { /* أخطاء الشبكة المؤقتة لا توقف التطبيق */ }
     };
     tick();
     const timer = window.setInterval(tick, 60_000);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-    };
+    return () => { cancelled = true; window.clearInterval(timer); };
   }, [auth.authenticated]);
-
   const enableNotifications = async () => {
     const result = await requestNotificationPermission();
     if (result === 'granted') setNotifyState('enabled');
     else if (result === 'denied') setNotifyState('denied');
     else setNotifyState('unsupported');
   };
-
-  if (auth.loading) {
-    return (
-      <div className="login-wrap">
-        <div className="card login-card">
-          <div className="loading">
-            <span className="spinner" />
-            <span>جارٍ التحقق من الجلسة…</span>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
+  if (auth.loading) return <div className="login-wrap"><div className="card login-card"><div className="loading"><span className="spinner" /><span>جارٍ التحقق من الجلسة…</span></div></div></div>;
   if (!auth.authenticated) return <LoginPage onSuccess={check} reason={auth.reason} configured={auth.configured} />;
 
   return (
     <div className="app-shell">
-      <aside className="sidebar">
+      {menuOpen && <button className="sidebar-backdrop" aria-label="إغلاق القائمة" onClick={() => setMenuOpen(false)} />}
+      <aside className={menuOpen ? 'sidebar sidebar-open' : 'sidebar'}>
         <div className="brand">
-          <div className="brand-mark" aria-hidden="true" />
-          <div className="brand-text">
-            <b>PERSONAL RADAR</b>
-            <span>رصد وتحليل المحلة الكبرى</span>
-          </div>
+          <div className="brand-mark"><span>PR</span><i /></div>
+          <div className="brand-text"><b>PERSONAL RADAR</b><span>منصة الرصد والتحليل الذكي</span></div>
+          <button className="sidebar-close" onClick={() => setMenuOpen(false)} aria-label="إغلاق القائمة">×</button>
         </div>
-        <nav className="nav">
-          {NAV.map((item) => (
-            <NavLink key={item.to} to={item.to} end={item.to === '/'} className={({ isActive }) => (isActive ? 'active' : '')}>
-              <span className="dot" aria-hidden="true" />
-              {item.label}
-            </NavLink>
-          ))}
-        </nav>
-        <div style={{ marginTop: 16, padding: '0 8px' }}>
-          {notifyState === 'enabled' ? (
-            <span className="label">إشعارات المتصفح مفعّلة</span>
-          ) : notifyState === 'denied' ? (
-            <span className="label">الإشعارات مرفوضة من المتصفح — التنبيهات تظهر داخل التطبيق فقط</span>
-          ) : notifyState === 'unsupported' ? (
-            <span className="label">المتصفح لا يدعم الإشعارات — التنبيهات داخل التطبيق فقط</span>
-          ) : (
-            <button className="btn" onClick={enableNotifications}>
-              تفعيل إشعارات المتصفح
-            </button>
-          )}
+        <div className="workspace-switch"><span className="workspace-pulse" /><div><b>مساحة الرصد الشخصية</b><small>المحلة الكبرى · مصر</small></div><span className="workspace-chevron">⌄</span></div>
+        {['الرصد', 'التحليل', 'الإدارة'].map((group) => <div className="nav-group" key={group}>
+          <div className="nav-caption">{group}</div>
+          <nav className="nav">{NAV.filter((item) => item.group === group).map((item) =>
+            <NavLink key={item.to} to={item.to} end={item.to === '/'} onClick={() => setMenuOpen(false)} className={({ isActive }) => isActive ? 'active' : ''}>
+              <span className="nav-icon">{item.icon}</span><span>{item.label}</span>{item.to === '/topics' && <em>القضايا</em>}
+            </NavLink>)}</nav>
+        </div>)}
+        <div className="sidebar-bottom">
+          <div className="privacy-note"><span>✓</span><div><b>رصد مسؤول</b><small>مصادر عامة وصلاحيات موثقة</small></div></div>
+          <div className="notification-area">
+            {notifyState === 'enabled' ? <span className="notification-status">● إشعارات المتصفح مفعّلة</span>
+              : notifyState === 'denied' ? <span className="notification-status">الإشعارات مرفوضة من المتصفح</span>
+              : notifyState === 'unsupported' ? <span className="notification-status">الإشعارات غير مدعومة</span>
+              : <button className="notification-button" onClick={enableNotifications}>♧ تفعيل إشعارات المتصفح</button>}
+          </div>
+          <div className="profile"><div className="profile-avatar">PR</div><div><b>المستخدم الشخصي</b><small>حساب خاص</small></div><span className="profile-menu">•••</span></div>
         </div>
       </aside>
-
       <main className="main">
-        <Routes>
-          <Route path="/" element={<RadarPage />} />
-          <Route path="/mahalla" element={<MahallaPage />} />
-          <Route path="/topics" element={<TopicsPage />} />
-          <Route path="/topics/:id" element={<TopicDetailPage />} />
-          <Route path="/content" element={<ContentLabPage />} />
-          <Route path="/accounts" element={<AccountsPage />} />
-          <Route path="/reports" element={<ReportsPage />} />
-          <Route path="/sources" element={<SourcesPage />} />
-          <Route path="/dictionary" element={<DictionaryPage />} />
-          <Route path="/settings" element={<SettingsPage />} />
-        </Routes>
+        <header className="app-topbar">
+          <div className="topbar-leading"><button className="menu-toggle" onClick={() => setMenuOpen(true)} aria-label="فتح القائمة">☰</button><div className="breadcrumbs"><span>PERSONAL RADAR</span><i>/</i><b>{active.label}</b></div></div>
+          <div className="topbar-actions"><span className="system-pill"><i /> النظام في وضع التشغيل</span><span className="topbar-date">المحلة الكبرى، مصر</span><div className="topbar-avatar">PR</div></div>
+        </header>
+        <div className="main-content">
+          <Routes>
+            <Route path="/" element={<RadarPage />} />
+            <Route path="/mahalla" element={<MahallaPage />} />
+            <Route path="/topics" element={<TopicsPage />} />
+            <Route path="/topics/:id" element={<TopicDetailPage />} />
+            <Route path="/content" element={<ContentLabPage />} />
+            <Route path="/accounts" element={<AccountsPage />} />
+            <Route path="/reports" element={<ReportsPage />} />
+            <Route path="/sources" element={<SourcesPage />} />
+            <Route path="/dictionary" element={<DictionaryPage />} />
+            <Route path="/settings" element={<SettingsPage />} />
+          </Routes>
+        </div>
+        <nav className="mobile-nav">{NAV.slice(0, 5).map((item) => <NavLink key={item.to} to={item.to} end={item.to === '/'} onClick={() => setMenuOpen(false)} className={({ isActive }) => isActive ? 'active' : ''}><span>{item.icon}</span>{item.label}</NavLink>)}</nav>
       </main>
-
-      <nav className="mobile-nav">
-        {NAV.slice(0, 6).map((item) => (
-          <NavLink key={item.to} to={item.to} end={item.to === '/'} className={({ isActive }) => (isActive ? 'active' : '')}>
-            {item.label}
-          </NavLink>
-        ))}
-      </nav>
     </div>
   );
 }
