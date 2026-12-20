@@ -14,3 +14,4 @@ DELETE FROM sessions;
 DELETE FROM devices;
 DELETE FROM enroll_invites;
 DELETE FROM rate_events;
+DELETE FROM push_devices;

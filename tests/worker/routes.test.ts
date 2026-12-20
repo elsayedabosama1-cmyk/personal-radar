@@ -90,6 +90,14 @@ describe('checkCsrf', () => {
     expect(checkCsrf(post({ Authorization: 'Bearer abc' }), url)).toEqual({ ok: true });
   });
 
+  it('يقبل Referer من نفس الأصل (متصفحات قديمة بلا Origin)', () => {
+    expect(checkCsrf(post({ Referer: 'https://radar.example/sources' }), url)).toEqual({ ok: true });
+  });
+
+  it('يرفض Referer من أصل آخر', () => {
+    expect(checkCsrf(post({ Referer: 'https://evil.example/x' }), url)).toEqual({ ok: false, reason: 'missing_origin' });
+  });
+
   it('يرفض طلبًا بلا أي دليل', () => {
     expect(checkCsrf(post({}), url)).toEqual({ ok: false, reason: 'missing_origin' });
   });

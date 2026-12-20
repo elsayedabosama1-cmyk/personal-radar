@@ -35,6 +35,17 @@ export function checkCsrf(req: Request, url: URL): CsrfVerdict {
   if (site === 'same-origin') return { ok: true };
   if (site === 'cross-site' || site === 'same-site') return { ok: false, reason: 'cross_site' };
 
+  // متصفحات وWebView قديمة قد لا ترسل Origin ولا Sec-Fetch-Site؛ الـReferer دليل كافٍ
+  // لأنه لا يأتي من صفحة خارجية إلى هذا المسار إلا إن كانت من نفس الأصل.
+  const referer = req.headers.get('Referer');
+  if (referer) {
+    try {
+      if (new URL(referer).origin === ownOrigin(url)) return { ok: true };
+    } catch {
+      /* referer غير قابل للتحليل: نكمل بقية الأدلة */
+    }
+  }
+
   if (req.headers.get('X-PR-CSRF') || req.headers.get('X-Requested-With')) return { ok: true };
   if (req.headers.get('X-Device-Key')) return { ok: true };
   const authorization = req.headers.get('Authorization') ?? '';
