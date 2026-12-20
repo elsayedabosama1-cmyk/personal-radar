@@ -116,10 +116,40 @@ export async function computeTrend(env: Env, topicId: number, cfg: TrendSettings
   return { score, state, components };
 }
 
-export async function refreshTrend(env: Env, topicId: number, cfg: TrendSettings): Promise<TrendResult | null> {
+/** آخر لقطة لكل قضية، تُقرأ مرة واحدة في الدورة بدل استعلام لكل قضية. */
+export async function loadLastSnapshotTimes(env: Env, topicIds: number[]): Promise<Map<number, string>> {
+  const out = new Map<number, string>();
+  if (topicIds.length === 0) return out;
+  const placeholders = topicIds.map(() => '?').join(',');
+  const rows = await env.DB.prepare(
+    `SELECT topic_id, MAX(captured_at) AS captured_at FROM trend_snapshots WHERE topic_id IN (${placeholders}) GROUP BY topic_id`
+  )
+    .bind(...topicIds)
+    .all<{ topic_id: number; captured_at: string }>();
+  for (const row of rows.results ?? []) {
+    if (row.captured_at) out.set(row.topic_id, row.captured_at);
+  }
+  return out;
+}
+
+export async function refreshTrend(
+  env: Env,
+  topicId: number,
+  cfg: TrendSettings,
+  opts: { lastSnapshotAt?: string | null; snapshotIntervalMinutes?: number } = {}
+): Promise<TrendResult | null> {
   const result = await computeTrend(env, topicId, cfg);
   if (!result) return null;
-  await env.DB.prepare(
+  // درجة الترند بتتحسب كل دورة وبتتكتب على القضية، لكن اللقطة التاريخية
+  // بتتكتب مرة كل فترة (افتراضيًا ساعة) بدل كل دورة: اللقطات كانت أكبر بند
+  // كتابة في D1 (١٢٦٦ صف في يوم واحد) وأغلبها كان تكرارًا لنفس الحالة.
+  const intervalMinutes = opts.snapshotIntervalMinutes ?? 60;
+  let writeSnapshot = true;
+  if (intervalMinutes > 0 && opts.lastSnapshotAt) {
+    const ageMinutes = (Date.now() - new Date(opts.lastSnapshotAt).getTime()) / 60_000;
+    writeSnapshot = !Number.isFinite(ageMinutes) || ageMinutes >= intervalMinutes;
+  }
+  if (writeSnapshot) await env.DB.prepare(
     `INSERT INTO trend_snapshots (topic_id, captured_at, window_hours, signal_count, prev_signal_count, source_count,
       velocity, acceleration, engagement_total, geo_relevance, score, state, components_json)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
@@ -139,7 +169,7 @@ export async function refreshTrend(env: Env, topicId: number, cfg: TrendSettings
       result.state,
       JSON.stringify(result.components)
     )
-    .run();
+      .run();
 
   await env.DB.prepare('UPDATE topics SET trend_score = ?, trend_state = ?, updated_at = ? WHERE id = ?')
     .bind(result.score, result.state, nowIso(), topicId)

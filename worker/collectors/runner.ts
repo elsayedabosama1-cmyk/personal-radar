@@ -8,7 +8,7 @@ import { canonicalUrl, sha256Hex, truncate , unwrapRedirectUrl } from '../lib/te
 import { nowIso , sanitizePublishedAt } from '../lib/time';
 import { classifyCategory, loadLocations, matchLocations, prepareLocations, resolveGeoScope } from '../analysis/geo';
 import { assignPendingItems } from '../analysis/cluster';
-import { readTrendSettings, refreshTrend } from '../analysis/trend';
+import { loadLastSnapshotTimes, readTrendSettings, refreshTrend } from '../analysis/trend';
 import { evaluateAlerts } from '../analysis/alerts';
 import { refreshTopicInsights } from '../analysis/insights';
 import { pruneOldData, cutoffIso } from '../analysis/retention';
@@ -216,8 +216,15 @@ export async function runIngestion(env: Env, options: { sourceId?: number; force
     .all<{ topic_id: number }>();
 
   const touchedIds = (touched.results ?? []).map((row) => row.topic_id);
+  // لقطة الترند مرة كل فترة (افتراضيًا ساعة) بدل كل دورة: الحد اليومي للكتابة
+  // في D1 على مستوى الحساب كله، واللقطات كانت أكبر بند متكرر فيه.
+  const snapshotIntervalMinutes = Number(settings.get('trend.snapshot_interval_minutes') ?? '60');
+  const lastSnapshots = await loadLastSnapshotTimes(env, touchedIds);
   for (const topicId of touchedIds) {
-    await refreshTrend(env, topicId, trendCfg);
+    await refreshTrend(env, topicId, trendCfg, {
+      lastSnapshotAt: lastSnapshots.get(topicId) ?? null,
+      snapshotIntervalMinutes
+    });
   }
   if (touchedIds.length > 0) await refreshTopicInsights(env, touchedIds);
 

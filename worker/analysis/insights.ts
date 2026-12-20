@@ -22,10 +22,6 @@ export async function refreshTopicInsights(env: Env, topicIds: number[]): Promis
     const texts = (items.results ?? []).map((row) => `${row.title}. ${row.excerpt ?? ''}`);
     const direction = estimateDirection(texts);
 
-    await env.DB.prepare('UPDATE topics SET sentiment_label = ?, sentiment_score = ?, confidence = ?, updated_at = ? WHERE id = ?')
-      .bind(direction.label, direction.score, direction.confidence, nowIso(), topicId)
-      .run();
-
     const existing = await env.DB.prepare('SELECT claim_text FROM claim_checks WHERE topic_id = ?')
       .bind(topicId)
       .all<{ claim_text: string }>();
@@ -49,6 +45,11 @@ export async function refreshTopicInsights(env: Env, topicIds: number[]): Promis
       `اتجاه النقاش (تقدير آلي): ${direction.label} بثقة ${Math.round(direction.confidence * 100)}%.`,
       'الملخص تقديري ويحتاج مراجعة بشرية قبل الاعتماد عليه.'
     ].join(' ');
-    await env.DB.prepare('UPDATE topics SET summary = ?, updated_at = ? WHERE id = ?').bind(summary, nowIso(), topicId).run();
+    // اتجاه النقاش والملخص في كتابة واحدة على صف القضية بدل اتنين.
+    await env.DB.prepare(
+      'UPDATE topics SET sentiment_label = ?, sentiment_score = ?, confidence = ?, summary = ?, updated_at = ? WHERE id = ?'
+    )
+      .bind(direction.label, direction.score, direction.confidence, summary, nowIso(), topicId)
+      .run();
   }
 }

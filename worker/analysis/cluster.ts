@@ -162,6 +162,10 @@ export async function assignPendingItems(
 
   const topics = topicRows.results ?? [];
   const touched = new Set<number>();
+  // تحديثات القضية بتتجمّع هنا وتتكتب مرة واحدة لكل قضية في آخر الدورة.
+  // قبل كده كان كل خبر بيكتب UPDATE على نفس صف القضية، والقضية الواحدة كانت
+  // بتتكتب عليها ٤–٥ مرات في الدورة الواحدة (كلمات مفتاحية، عدّادات، اتجاه، ملخص).
+  const pendingUpdates = new Map<number, { keywords: Set<string> | null; activity: string; geoScope: string | null; category: string | null; locationId: number | null }>();
   let created = 0;
   let attached = 0;
 
@@ -175,20 +179,23 @@ export async function assignPendingItems(
       await env.DB.prepare('INSERT OR IGNORE INTO topic_items (topic_id, item_id, similarity, added_by) VALUES (?, ?, ?, ?)')
         .bind(match.topicId, item.id, match.score, 'auto')
         .run();
-      const existing = topics.find((t) => t.id === match.topicId);
-      const mergedKeywords = Array.from(new Set([...(existing ? parseKeywords(existing.keywords_json) : []), ...profile.keywords])).slice(0, 20);
-      await env.DB.prepare(
-        `UPDATE topics SET last_activity_at = CASE WHEN ? > last_activity_at THEN ? ELSE last_activity_at END,
-                keywords_json = ?, updated_at = ?,
-                geo_scope = COALESCE(geo_scope, ?), category = COALESCE(category, ?),
-                primary_location_id = COALESCE(primary_location_id, ?)
-          WHERE id = ?`
-      )
-        .bind(activity, activity, JSON.stringify(mergedKeywords), nowIso(), profile.geoScope, profile.category, locations[0]?.id ?? null, match.topicId)
-        .run();
       await env.DB.prepare("UPDATE collected_items SET topic_id = ?, processing_status = 'assigned', updated_at = ? WHERE id = ?")
         .bind(match.topicId, nowIso(), item.id)
         .run();
+      const existing = topics.find((t) => t.id === match.topicId);
+      const pending = pendingUpdates.get(match.topicId) ?? {
+        keywords: new Set(parseKeywords(existing?.keywords_json ?? null)),
+        activity,
+        geoScope: null as string | null,
+        category: null as string | null,
+        locationId: null as number | null
+      };
+      for (const kw of profile.keywords) pending.keywords?.add(kw);
+      if (activity > pending.activity) pending.activity = activity;
+      pending.geoScope = pending.geoScope ?? profile.geoScope;
+      pending.category = pending.category ?? profile.category;
+      pending.locationId = pending.locationId ?? locations[0]?.id ?? null;
+      pendingUpdates.set(match.topicId, pending);
       touched.add(match.topicId);
       attached += 1;
       if (existing) existing.last_activity_at = activity;
@@ -223,6 +230,7 @@ export async function assignPendingItems(
     await env.DB.prepare("UPDATE collected_items SET topic_id = ?, processing_status = 'assigned', updated_at = ? WHERE id = ?")
       .bind(newId, nowIso(), item.id)
       .run();
+    pendingUpdates.set(newId, { keywords: null, activity, geoScope: profile.geoScope, category: profile.category, locationId: locations[0]?.id ?? null });
     topics.push({
       id: newId,
       title: buildTopicTitle(item),
@@ -237,14 +245,29 @@ export async function assignPendingItems(
   }
 
   for (const topicId of touched) {
+    const meta = pendingUpdates.get(topicId);
     await env.DB.prepare(
       `UPDATE topics SET
-         item_count = (SELECT COUNT(*) FROM topic_items WHERE topic_id = ?),
-         source_count = (SELECT COUNT(DISTINCT ci.source_id) FROM topic_items ti JOIN collected_items ci ON ci.id = ti.item_id WHERE ti.topic_id = ?),
+         last_activity_at = CASE WHEN ? > last_activity_at THEN ? ELSE last_activity_at END,
+         keywords_json = COALESCE(?, keywords_json),
+         geo_scope = COALESCE(geo_scope, ?),
+         category = COALESCE(category, ?),
+         primary_location_id = COALESCE(primary_location_id, ?),
+         item_count = (SELECT COUNT(*) FROM topic_items WHERE topic_id = topics.id),
+         source_count = (SELECT COUNT(DISTINCT ci.source_id) FROM topic_items ti JOIN collected_items ci ON ci.id = ti.item_id WHERE ti.topic_id = topics.id),
          updated_at = ?
        WHERE id = ?`
     )
-      .bind(topicId, topicId, nowIso(), topicId)
+      .bind(
+        meta?.activity ?? nowIso(),
+        meta?.activity ?? nowIso(),
+        meta?.keywords ? JSON.stringify(Array.from(meta.keywords).slice(0, 20)) : null,
+        meta?.geoScope ?? null,
+        meta?.category ?? null,
+        meta?.locationId ?? null,
+        nowIso(),
+        topicId
+      )
       .run();
   }
 
