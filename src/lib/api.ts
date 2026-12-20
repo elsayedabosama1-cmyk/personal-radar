@@ -68,6 +68,9 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (!response.ok) {
     const payload = data as { error?: string; code?: string } | null;
     if (response.status === 401 && typeof window !== 'undefined') {
+      // اعتماد مرفوض: نمسح الرمز المحلي فورًا حتى لا يظل العميل يرسل اعتمادًا ميتًا،
+      // وتعود الواجهة لشاشة القفل عبر حدث 401.
+      setDeviceToken(null);
       window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
     }
     throw new ApiError(payload?.error ?? `تعذّر تنفيذ الطلب (HTTP ${response.status})`, response.status, payload?.code);

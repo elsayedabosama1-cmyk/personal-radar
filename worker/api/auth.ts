@@ -17,6 +17,7 @@ import {
   revokeCurrent
 } from '../lib/auth';
 import { extractEnrollCode } from '../../shared/enroll-code';
+import { consumeRateLimit, rateKey } from '../lib/ratelimit';
 
 /** رد يحمل أكثر من كوكي (Set-Cookie متكرر) — لا يكفي كائن headers عادي لذلك. */
 function withCookies(data: unknown, cookies: string[], status = 200): Response {
@@ -134,6 +135,8 @@ export async function listEnrolledDevices(ctx: Ctx): Promise<Response> {
 
 /** إلغاء جهاز: يفقد اعتماده فورًا ويرجع لشاشة القفل. */
 export async function revokeEnrolledDevice(ctx: Ctx): Promise<Response> {
+  const quota = await consumeRateLimit(ctx.env, 'device-revoke', rateKey(ctx.req), 30, 60);
+  if (!quota.allowed) return fail('محاولات كثيرة. حاول بعد قليل.', 429, 'rate_limited');
   const body = await readJson<{ id?: number }>(ctx.req);
   const id = Number(body?.id);
   if (!Number.isInteger(id) || id <= 0) return fail('معرّف الجهاز مطلوب', 400, 'device_id_required');
@@ -144,6 +147,10 @@ export async function revokeEnrolledDevice(ctx: Ctx): Promise<Response> {
 
 /** ينشئ رابط تسجيل لمرة واحدة — يتطلب جهازًا مسجَّلًا، فلا يُصدره أحد غير المستخدم. */
 export async function createEnrollInvite(ctx: Ctx): Promise<Response> {
+  const quota = await consumeRateLimit(ctx.env, 'invite-create', rateKey(ctx.req), 10, 60);
+  if (!quota.allowed) {
+    return fail('عدد روابط التسجيل كبير. حاول بعد قليل.', 429, 'rate_limited');
+  }
   const body = await readJson<{ label?: string }>(ctx.req);
   const invite = await createInvite(ctx.env, { label: body?.label ?? null });
   const origin = new URL(ctx.req.url).origin;

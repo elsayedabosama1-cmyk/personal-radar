@@ -124,6 +124,8 @@ wrangler deploy                                # Worker + Cron
 wrangler pages deploy dist --project-name personal-radar
 ```
 
+**ترويسات الأمان:** الـWorker يضيف CSP و`nosniff` و`frame-ancestors 'none'` و`Referrer-Policy` وHSTS إلى كل رد، بما فيها صفحة التطبيق، ولذلك `run_worker_first = true` في `wrangler.toml`. الخط مُستضاف محليًا في `public/fonts/` فلا طلب لأي طرف ثالث. التفاصيل في `docs/SECURITY.md`.
+
 **حالة النشر الحالية:** Worker `personal-radar-api` منشور على `https://personal-radar-api.elsayedabosama1.workers.dev`، والواجهة تُخدَم من نفس النطاق. قاعدة D1 `personal-radar-db` طُبِّقت عليها الترحيلات السبعة (14 جدول تطبيق)، و`/api/health` يرد `schema_ready: true` و`readiness: ready`. قفل التطبيق على الأجهزة غير المسجَّلة، وتسجيل الجهاز، وجمع البيانات: كلها مُتحقَّق منها فعليًا على النسخة المنشورة. Pages غير منشور ولا يلزم حاليًا.
 
 ## واجهات API

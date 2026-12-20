@@ -43,6 +43,60 @@ try {
   const anon = await call('/api/overview');
   record('حماية: طلب بلا اعتماد يرجع 401', anon.status === 401, `HTTP ${anon.status}`);
 
+  // كل مسار محمي يجب أن يرفض بلا اعتماد — قائمة صريحة حتى لا يفلت مسار جديد من الحماية.
+  const PROTECTED = [
+    ['GET', '/api/overview'],
+    ['GET', '/api/topics'],
+    ['GET', '/api/topics/9001'],
+    ['PATCH', '/api/topics/9001'],
+    ['POST', '/api/topics/9001/merge'],
+    ['POST', '/api/topics/9001/split'],
+    ['GET', '/api/claims'],
+    ['PATCH', '/api/claims/9001'],
+    ['GET', '/api/items'],
+    ['GET', '/api/content-lab'],
+    ['GET', '/api/accounts'],
+    ['GET', '/api/sources'],
+    ['POST', '/api/sources'],
+    ['PATCH', '/api/sources/1'],
+    ['POST', '/api/sources/1/run'],
+    ['POST', '/api/ingest/run'],
+    ['GET', '/api/diagnostics'],
+    ['GET', '/api/locations'],
+    ['POST', '/api/locations'],
+    ['PATCH', '/api/locations/1'],
+    ['DELETE', '/api/locations/1'],
+    ['GET', '/api/alerts'],
+    ['PATCH', '/api/alerts/1'],
+    ['GET', '/api/reports'],
+    ['POST', '/api/reports'],
+    ['GET', '/api/reports/9001'],
+    ['GET', '/api/settings'],
+    ['PATCH', '/api/settings'],
+    ['POST', '/api/maintenance/prune'],
+    ['POST', '/api/push/register'],
+    ['POST', '/api/push/disable'],
+    ['GET', '/api/push/devices'],
+    ['GET', '/api/auth/devices'],
+    ['POST', '/api/auth/devices/revoke'],
+    ['GET', '/api/auth/invites'],
+    ['POST', '/api/auth/invites'],
+    ['POST', '/api/auth/invites/revoke']
+  ];
+  const leaks = [];
+  for (const [method, route] of PROTECTED) {
+    const response = await call(route, {
+      method,
+      ...(method === 'GET' || method === 'DELETE' ? {} : { body: JSON.stringify({}) })
+    });
+    if (response.status !== 401) leaks.push(`${method} ${route}=${response.status}`);
+  }
+  record(
+    'حماية: كل مسار محمي يرد 401 بلا اعتماد',
+    leaks.length === 0,
+    leaks.length ? leaks.join(' | ') : `${PROTECTED.length} مسارًا`
+  );
+
   const meAnon = await call('/api/auth/me');
   record(
     'قفل: /api/auth/me يقول غير مسجَّل لزائر بلا اعتماد',
@@ -309,6 +363,90 @@ try {
 
   const badPending = await call('/api/push/pending?key=unknown-key');
   record('دفع: مفتاح غير معروف يُرفض 404', badPending.status === 404, `HTTP ${badPending.status}`);
+
+  // مفتاح الجهاز في الترويسة، والمسار الآمن POST
+  const headerPending = await call('/api/push/pending', { headers: { 'X-Device-Key': device.body?.device_key } });
+  record(
+    'دفع: المفتاح يعمل من الترويسة بلا query',
+    headerPending.status === 200 && !headerPending.headers.get('deprecation'),
+    `HTTP ${headerPending.status}`
+  );
+
+  const postPending = await call('/api/push/pending', {
+    method: 'POST',
+    headers: { 'X-Device-Key': device.body?.device_key, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ limit: 3 })
+  });
+  record(
+    'دفع: POST يقرأ المفتاح من الترويسة ويعيد مؤشرًا',
+    postPending.status === 200 && typeof postPending.body?.cursor === 'number',
+    `HTTP ${postPending.status} cursor=${postPending.body?.cursor}`
+  );
+
+  const noKeyPending = await call('/api/push/pending');
+  record('دفع: طلب بلا مفتاح يُرفض 400', noKeyPending.status === 400, `HTTP ${noKeyPending.status}`);
+
+  // ---------- تحصين: الترويسات وCORS وحدود المعدّل ----------
+  const healthAnon = await call('/api/health');
+  record(
+    'تحصين: الفحص العام لا يكشف تفاصيل النظام',
+    healthAnon.status === 200 &&
+      healthAnon.body?.ok === true &&
+      healthAnon.body?.readiness === 'ready' &&
+      healthAnon.body?.schema_ready === undefined &&
+      healthAnon.body?.auth_configured === undefined &&
+      healthAnon.body?.database_error === undefined,
+    Object.keys(healthAnon.body ?? {}).join(',')
+  );
+
+  const healthAuthed = await authed('/api/health');
+  record(
+    'تحصين: الفحص لجهاز مسجَّل يعرض التفاصيل',
+    healthAuthed.status === 200 && healthAuthed.body?.schema_ready === true && healthAuthed.body?.auth_configured === true,
+    `schema=${healthAuthed.body?.schema_ready}`
+  );
+
+  record(
+    'تحصين: CSP وnosniff وframe-ancestors على ردود الـAPI',
+    /default-src 'self'/.test(healthAnon.headers.get('content-security-policy') ?? '') &&
+      healthAnon.headers.get('x-content-type-options') === 'nosniff' &&
+      /frame-ancestors 'none'/.test(healthAnon.headers.get('content-security-policy') ?? '') &&
+      healthAnon.headers.get('referrer-policy') === 'no-referrer',
+    healthAnon.headers.get('x-content-type-options') ?? 'بلا nosniff'
+  );
+
+  record(
+    'تحصين: لا Access-Control-Allow-Origin لأي أصل خارجي',
+    healthAnon.headers.get('access-control-allow-origin') === null,
+    healthAnon.headers.get('access-control-allow-origin') ?? 'غائب'
+  );
+
+  const page = await fetch(base + '/', { headers: { Accept: 'text/html' } });
+  const pageCsp = page.headers.get('content-security-policy') ?? '';
+  record(
+    'تحصين: صفحة التطبيق تحمل نفس ترويسات الأمان',
+    page.status === 200 && /default-src 'self'/.test(pageCsp) && page.headers.get('x-frame-options') === 'DENY',
+    `HTTP ${page.status}`
+  );
+
+  const preflight = await call('/api/overview', { method: 'OPTIONS', headers: { Origin: 'https://evil.example' } });
+  record(
+    'تحصين: preflight من أصل آخر بلا سماح',
+    preflight.status === 204 && preflight.headers.get('access-control-allow-origin') === null,
+    `HTTP ${preflight.status}`
+  );
+
+  // حدّ إنشاء الدعوات: ١٠ في الساعة لكل طالب
+  let inviteStatuses = [];
+  for (let i = 0; i < 12; i += 1) {
+    const created = await authed('/api/auth/invites', { method: 'POST', body: JSON.stringify({ label: `حد ${i}` }) });
+    inviteStatuses.push(created.status);
+  }
+  record(
+    'تحصين: حدّ معدّل على إنشاء روابط التسجيل',
+    inviteStatuses.includes(429),
+    inviteStatuses.join(',')
+  );
 
   // ---------- PWA ----------
   const index = await fetch(`${base}/`);

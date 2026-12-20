@@ -4,6 +4,7 @@ import { nowIso } from '../lib/time';
 import { generateReport, type ReportKind } from '../analysis/reports';
 import { pruneOldData } from '../analysis/retention';
 import { validateSettings } from '../../shared/settings-rules';
+import { consumeRateLimit, rateKey } from '../lib/ratelimit';
 
 export async function listItems(ctx: Ctx): Promise<Response> {
   const limit = intParam(ctx.url, 'limit', 40, 1, 100);
@@ -121,6 +122,8 @@ export async function getReport(ctx: Ctx): Promise<Response> {
 }
 
 export async function createReport(ctx: Ctx): Promise<Response> {
+  const quota = await consumeRateLimit(ctx.env, 'report-create', rateKey(ctx.req), 12, 60);
+  if (!quota.allowed) return fail('توليد التقارير كثير جدًا. حاول بعد قليل.', 429, 'rate_limited');
   const body = await readJson<{ kind?: ReportKind; periodHours?: number }>(ctx.req);
   const kind: ReportKind = body?.kind && ['morning', 'evening', 'manual'].includes(body.kind) ? body.kind : 'manual';
   const result = await generateReport(ctx.env, kind, body?.periodHours ?? 12);
@@ -163,5 +166,18 @@ export async function runMaintenance(ctx: Ctx): Promise<Response> {
   const settings = await ctx.env.DB.prepare('SELECT key, value FROM user_settings').all<{ key: string; value: string }>();
   const map = new Map((settings.results ?? []).map((row) => [row.key, row.value]));
   const result = await pruneOldData(ctx.env, map, { dryRun: body?.dryRun ?? true });
-  return json(result);
+  // تنظيف السجلات قصيرة العمر: دعوات منتهية/مستخدمة قديمة، وعدّادات حدّ المعدّل.
+  if (body?.dryRun ?? true) {
+    return json(result);
+  }
+  const inviteCutoff = new Date(Date.now() - 7 * 86400_000).toISOString();
+  const rateCutoff = new Date(Date.now() - 24 * 3600_000).toISOString();
+  const invites = await ctx.env.DB.prepare('DELETE FROM enroll_invites WHERE created_at < ? AND (used_at IS NOT NULL OR revoked = 1 OR expires_at < ?)')
+    .bind(inviteCutoff, inviteCutoff)
+    .run();
+  const rates = await ctx.env.DB.prepare('DELETE FROM rate_events WHERE at < ?').bind(rateCutoff).run();
+  return json({
+    ...result,
+    cleanup: { invites_deleted: invites.meta?.changes ?? 0, rate_events_deleted: rates.meta?.changes ?? 0 }
+  });
 }

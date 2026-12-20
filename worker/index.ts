@@ -1,5 +1,5 @@
 import type { Ctx, Env } from './env';
-import { CORS_HEADERS, fail, json } from './lib/http';
+import { CORS_HEADERS, fail, harden, json } from './lib/http';
 import { requireAuth } from './lib/auth';
 import { health, overview } from './api/overview';
 import { getTopic, listTopics, mergeTopics, patchTopic, reviewClaim, splitTopic } from './api/topics';
@@ -8,7 +8,7 @@ import { diagnostics } from './api/diagnostics';
 import { createLocation, deleteLocation, listLocations, patchLocation } from './api/locations';
 import { accountsMap, contentLab, createReport, getReport, getSettings, listAlerts, listClaims, listItems, listReports, patchAlert, patchSettings, runMaintenance } from './api/library';
 import { createEnrollInvite, enroll, listEnrollInvites, listEnrolledDevices, logout, me, revokeEnrollInvite, revokeEnrolledDevice } from './api/auth';
-import { disableDevice, listDevices, pollAlerts, registerDevice } from './api/push';
+import { disableDevice, listDevices, pollAlerts, pollAlertsPost, registerDevice } from './api/push';
 import { runIngestion } from './collectors/runner';
 import { cairoDateString, cairoHour } from './lib/time';
 import { generateReport } from './analysis/reports';
@@ -60,6 +60,7 @@ const ROUTES: Route[] = [
   { method: 'GET', pattern: /^\/api\/reports\/(?<id>\d+)$/, handler: getReport },
   { method: 'POST', pattern: /^\/api\/push\/register$/, handler: registerDevice },
   { method: 'GET', pattern: /^\/api\/push\/pending$/, handler: pollAlerts, public: true },
+  { method: 'POST', pattern: /^\/api\/push\/pending$/, handler: pollAlertsPost, public: true },
   { method: 'GET', pattern: /^\/api\/push\/devices$/, handler: listDevices },
   { method: 'POST', pattern: /^\/api\/push\/disable$/, handler: disableDevice },
   { method: 'GET', pattern: /^\/api\/settings$/, handler: getSettings },
@@ -69,12 +70,13 @@ const ROUTES: Route[] = [
 
 async function handle(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
-  if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS_HEADERS });
+  // Preflight لنفس الأصل فقط: بلا Access-Control-Allow-Origin فلا متصفح من أصل آخر يكمل الطلب.
+  if (request.method === 'OPTIONS') return harden(new Response(null, { status: 204, headers: CORS_HEADERS }), env);
 
   if (!url.pathname.startsWith('/api/')) {
     // الواجهة تُخدَم من نفس الـWorker (أصول ثابتة) لضمان نفس الأصل للكوكي والجلسة.
-    if (env.ASSETS) return env.ASSETS.fetch(request);
-    return json({ error: 'واجهة API فقط، ولا توجد أصول ثابتة مرتبطة.', docs: '/api/health' }, 404);
+    if (env.ASSETS) return harden(await env.ASSETS.fetch(request), env);
+    return harden(json({ error: 'واجهة API فقط، ولا توجد أصول ثابتة مرتبطة.', docs: '/api/health' }, 404), env);
   }
 
   for (const route of ROUTES) {
@@ -89,24 +91,27 @@ async function handle(request: Request, env: Env): Promise<Response> {
       const auth = await requireAuth(env, request);
       if (!auth.ok) {
         const status = auth.reason === 'not_configured' ? 503 : 401;
-        return fail(
-          auth.reason === 'not_configured' ? 'لم يتم إعداد تسجيل الأجهزة بعد (ENROLL_CODE)' : 'هذا الجهاز غير مسجَّل أو اعتماده منتهٍ',
-          status,
-          auth.reason
+        return harden(
+          fail(
+            auth.reason === 'not_configured' ? 'لم يتم إعداد تسجيل الأجهزة بعد (ENROLL_CODE)' : 'هذا الجهاز غير مسجَّل أو اعتماده منتهٍ',
+            status,
+            auth.reason
+          ),
+          env
         );
       }
     }
 
     try {
-      return await route.handler({ env, req: request, url, params });
+      return harden(await route.handler({ env, req: request, url, params }), env);
     } catch (error) {
       const message = (error as Error).message ?? 'خطأ غير معروف';
       console.error('API error', url.pathname, message);
-      return fail('خطأ في الخادم', 500, 'internal_error');
+      return harden(fail('خطأ في الخادم', 500, 'internal_error'), env);
     }
   }
 
-  return fail('المسار غير موجود', 404, 'not_found');
+  return harden(fail('المسار غير موجود', 404, 'not_found'), env);
 }
 
 async function runScheduled(env: Env): Promise<void> {

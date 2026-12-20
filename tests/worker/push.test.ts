@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { pollAlerts, registerDevice } from '../../worker/api/push';
+import { pollAlerts, pollAlertsPost, registerDevice } from '../../worker/api/push';
 import type { Ctx, Env } from '../../worker/env';
 
 interface Device { id: number; device_key: string; last_seen_alert_id: number; enabled: number; label?: string | null; platform?: string; polledAt?: string }
@@ -21,7 +21,9 @@ function fakeDb(seed: { alerts?: { id: number; topic_id: number | null; type: st
           if (sql.includes('COALESCE(MAX(id)')) return { max_id: alerts.length ? Math.max(...alerts.map((a) => a.id)) : 0 } as T;
           if (sql.includes('COUNT(*)')) return { n: devices.filter((d) => d.enabled === 1).length } as T;
           if (sql.includes('FROM push_devices WHERE device_key')) {
-            return (devices.find((d) => d.device_key === args[0]) ?? null) as T;
+            // D1 يعيد صورة ثابتة من الصف، لا مرجعًا حيًّا: نُعيد نسخة حتى يحاكي الاختبار ذلك.
+            const found = devices.find((d) => d.device_key === args[0]);
+            return (found ? { ...found } : null) as T;
           }
           return null as T;
         },
@@ -42,15 +44,22 @@ function fakeDb(seed: { alerts?: { id: number; topic_id: number | null; type: st
             devices.push({ id: nextDeviceId++, device_key, label, platform, last_seen_alert_id: cursor, enabled: 1 });
           }
           if (sql.startsWith('UPDATE push_devices SET last_poll_at')) {
-            const [polledAt, cursor, id] = args as [string, number, number];
+            const [polledAt, cursor, id, expected] = args as [string, number, number, number];
             const d = devices.find((x) => x.id === id);
-            if (d) { d.last_seen_alert_id = cursor; d.polledAt = polledAt; }
+            if (!d) return { success: true, meta: { changes: 0 } };
+            // التحديث الشرطي: لا يُطبَّق إلا إذا كان المؤشر ما زال كما قرأناه.
+            if (expected !== undefined && d.last_seen_alert_id !== expected) {
+              return { success: true, meta: { changes: 0 } };
+            }
+            d.last_seen_alert_id = cursor;
+            d.polledAt = polledAt;
+            return { success: true, meta: { changes: 1 } };
           }
           if (sql.startsWith('UPDATE push_devices SET enabled = 1')) {
             const d = devices.find((x) => x.id === args[args.length - 1]);
             if (d) d.enabled = 1;
           }
-          return { success: true };
+          return { success: true, meta: { changes: 1 } };
         }
       };
       return api;
@@ -129,5 +138,68 @@ describe('pollAlerts', () => {
     const body = (await res.json()) as { alerts: unknown[]; disabled: boolean };
     expect(body.alerts).toEqual([]);
     expect(body.disabled).toBe(true);
+  });
+});
+
+describe('مفتاح الجهاز في الترويسة', () => {
+  it('يقرأ المفتاح من X-Device-Key بلا أي query', async () => {
+    const { db } = fakeDb({ alerts: sampleAlerts, devices: [{ id: 1, device_key: 'abc123', last_seen_alert_id: 10, enabled: 1 }] });
+    const ctx = ctxWith(db, '/api/push/pending', { headers: { 'X-Device-Key': 'abc123' } });
+    const response = await pollAlerts(ctx);
+    expect(response.status).toBe(200);
+    expect(response.headers.get('Deprecation')).toBeNull();
+    const body = await response.json() as { alerts: { id: number }[] };
+    expect(body.alerts.map((alert) => alert.id)).toEqual([11, 12]);
+  });
+
+  it('يقبل المفتاح في الـquery للنسخ القديمة ويعلّم الرد كمتقادم', async () => {
+    const { db } = fakeDb({ alerts: sampleAlerts, devices: [{ id: 1, device_key: 'abc123', last_seen_alert_id: 10, enabled: 1 }] });
+    const response = await pollAlerts(ctxWith(db, '/api/push/pending?key=abc123'));
+    expect(response.status).toBe(200);
+    expect(response.headers.get('Deprecation')).toBe('true');
+  });
+
+  it('يرفض بلا أي مفتاح', async () => {
+    const { db } = fakeDb({ alerts: sampleAlerts });
+    const response = await pollAlerts(ctxWith(db, '/api/push/pending'));
+    expect(response.status).toBe(400);
+  });
+
+  it('يرفض مفتاحًا غير معروف بلا كشف أي شيء', async () => {
+    const { db } = fakeDb({ alerts: sampleAlerts });
+    const response = await pollAlerts(ctxWith(db, '/api/push/pending', { headers: { 'X-Device-Key': 'nope' } }));
+    expect(response.status).toBe(404);
+  });
+});
+
+describe('POST /api/push/pending', () => {
+  it('يقرأ المفتاح من الترويسة ويقدّم المؤشر', async () => {
+    const { db, devices } = fakeDb({ alerts: sampleAlerts, devices: [{ id: 1, device_key: 'abc123', last_seen_alert_id: 10, enabled: 1 }] });
+    const ctx = ctxWith(db, '/api/push/pending', {
+      method: 'POST',
+      headers: { 'X-Device-Key': 'abc123', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ limit: 1 })
+    });
+    const response = await pollAlertsPost(ctx);
+    expect(response.status).toBe(200);
+    const body = await response.json() as { alerts: { id: number }[]; cursor: number; more: boolean };
+    expect(body.alerts.map((alert) => alert.id)).toEqual([11]);
+    expect(body.cursor).toBe(11);
+    expect(body.more).toBe(true);
+    expect(devices[0].last_seen_alert_id).toBe(11);
+  });
+
+  it('لا يعيد التنبيه نفسه لطلبين متزامنين على نفس المؤشر', async () => {
+    const { db } = fakeDb({ alerts: sampleAlerts, devices: [{ id: 1, device_key: 'abc123', last_seen_alert_id: 10, enabled: 1 }] });
+    const make = () => ctxWith(db, '/api/push/pending', {
+      method: 'POST',
+      headers: { 'X-Device-Key': 'abc123', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ limit: 5 })
+    });
+    const [first, second] = await Promise.all([pollAlertsPost(make()), pollAlertsPost(make())]);
+    const bodies = await Promise.all([first.json(), second.json()]) as { alerts: { id: number }[]; cursor: number }[];
+    const returned = bodies.flatMap((body) => body.alerts.map((alert) => alert.id));
+    expect(returned).toEqual([11, 12]);
+    expect(bodies.map((body) => body.alerts.length).sort()).toEqual([0, 2]);
   });
 });

@@ -25,4 +25,7 @@ crons = ["*/30 * * * *"]
 [assets]
 directory = "./dist"
 binding = "ASSETS"
+# كل الطلبات تمر بالـWorker أولًا، فتُضاف ترويسات الأمان (CSP وnosniff وframe-ancestors)
+# إلى الأصول الثابتة أيضًا، لا إلى ردود الـAPI وحدها.
+run_worker_first = true
 not_found_handling = "single-page-application"

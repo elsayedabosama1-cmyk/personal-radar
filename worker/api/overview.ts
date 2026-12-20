@@ -1,5 +1,6 @@
 import type { Ctx } from '../env';
 import { json } from '../lib/http';
+import { requireAuth } from '../lib/auth';
 import { trendStateLabel } from '../analysis/trend';
 
 export async function health(ctx: Ctx): Promise<Response> {
@@ -20,20 +21,33 @@ export async function health(ctx: Ctx): Promise<Response> {
     dbError = (error as Error).message;
   }
   const ready = dbOk && schemaReady;
-  return json({
+  const status = ready ? 200 : 503;
+  // الفحص العام يكشف الحد الأدنى فقط: هل النظام جاهز. التفاصيل (أخطاء القاعدة، حالة
+  // الأسرار، الإعدادات) لا تُرسل إلا لجهاز مسجَّل، فلا تساعد أحدًا على رسم خريطة للنظام.
+  const publicBody = {
     app: ctx.env.APP_NAME ?? 'PERSONAL RADAR',
     ok: ready,
-    database: dbOk ? 'connected' : 'error',
-    schema_ready: schemaReady,
     readiness: ready ? 'ready' : dbOk ? 'migrations_required' : 'database_unavailable',
-    database_error: dbError,
-    auth_configured: Boolean(ctx.env.ENROLL_CODE) || ctx.env.DEV_NO_AUTH === '1',
-    youtube_mode: 'public_rss_and_search_page',
-    telegram_configured: Boolean(ctx.env.TELEGRAM_BOT_TOKEN && ctx.env.TELEGRAM_CHAT_ID),
-    ai_enabled: ctx.env.AI_ENABLED === '1',
-    paid_services_enabled: ctx.env.PAID_SERVICES_ENABLED === '1',
     time: new Date().toISOString()
-  }, ready ? 200 : 503);
+  };
+
+  const auth = await requireAuth(ctx.env, ctx.req);
+  if (!auth.ok) return json(publicBody, status);
+
+  return json(
+    {
+      ...publicBody,
+      database: dbOk ? 'connected' : 'error',
+      schema_ready: schemaReady,
+      database_error: dbError,
+      auth_configured: Boolean(ctx.env.ENROLL_CODE) || ctx.env.DEV_NO_AUTH === '1',
+      youtube_mode: 'public_rss_and_search_page',
+      telegram_configured: Boolean(ctx.env.TELEGRAM_BOT_TOKEN && ctx.env.TELEGRAM_CHAT_ID),
+      ai_enabled: ctx.env.AI_ENABLED === '1',
+      paid_services_enabled: ctx.env.PAID_SERVICES_ENABLED === '1'
+    },
+    status
+  );
 }
 
 export async function overview(ctx: Ctx): Promise<Response> {

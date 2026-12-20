@@ -13,3 +13,4 @@ DELETE FROM login_attempts;
 DELETE FROM sessions;
 DELETE FROM devices;
 DELETE FROM enroll_invites;
+DELETE FROM rate_events;

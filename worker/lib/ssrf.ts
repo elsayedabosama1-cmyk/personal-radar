@@ -162,6 +162,9 @@ function isBlockedIpv6(ip: string): boolean {
   if ((g[0] & 0xff00) === 0xff00) return true; // ff00::/8 multicast
   if (g[0] === 0x2001 && g[1] === 0x0db8) return true; // 2001:db8::/32 documentation
   if (g[0] === 0x0064 && g[1] === 0xff9b) return true; // 64:ff9b::/96 NAT64
+  if ((g[0] & 0xffc0) === 0xfec0) return true; // fec0::/10 site-local (مهجور لكنه داخلي)
+  if (g[0] === 0x2002) return true; // 2002::/16 6to4 — يحمل عنوان IPv4 مضمّنًا
+  if (g[0] === 0x2001 && g[1] === 0x0000) return true; // 2001::/32 Teredo — يحمل IPv4 مضمّنًا
   // IPv4-mapped / IPv4-compatible: ::ffff:a.b.c.d و ::a.b.c.d
   if (zeroPrefix(5) && (g[5] === 0xffff || g[5] === 0)) {
     const v4 = `${g[6] >> 8}.${g[6] & 0xff}.${g[7] >> 8}.${g[7] & 0xff}`;
@@ -192,10 +195,9 @@ export const resolveHostIps: Resolver = async (host) => {
   const cached = dnsCache.get(host);
   if (cached && Date.now() - cached.at < DNS_CACHE_TTL_MS) return cached.ips;
 
-  const ips: string[] = [];
-  // استعلام A أولًا؛ نلجأ إلى AAAA فقط لو لم يوجد أي عنوان IPv4.
-  // السبب: كل طلب DoH يُحتسب ضمن حد الطلبات الفرعية لكل تنفيذ Worker (٥٠ في الخطة المجانية).
-  for (const type of ips.length === 0 ? ['A'] : []) {
+  // نستعلم عن A وAAAA معًا: نطاق قد يعطي A عامًا وAAAA داخليًا، ولابد من رفض أي عنوان محجوز.
+  // (تكلفة طلبَي DoH لكل نطاق غير مخزَّن، والنتيجة تُخزَّن لتقليل حد الطلبات الفرعية.)
+  const query = async (type: 'A' | 'AAAA'): Promise<string[]> => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), DNS_TIMEOUT_MS);
     try {
@@ -203,38 +205,21 @@ export const resolveHostIps: Resolver = async (host) => {
         `https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(host)}&type=${type}`,
         { headers: { Accept: 'application/dns-json' }, signal: controller.signal }
       );
-      if (!response.ok) continue;
+      if (!response.ok) return [];
       const body = (await response.json()) as { Answer?: { type: number; data: string }[] };
-      for (const answer of body.Answer ?? []) {
-        if (answer.type === 1 || answer.type === 28) ips.push(answer.data);
-      }
+      const wanted = type === 'A' ? 1 : 28;
+      return (body.Answer ?? []).filter((answer) => answer.type === wanted).map((answer) => answer.data);
     } catch {
-      // تجاهل نوعًا فاشلًا؛ لو فشل النوعان معًا سيُرفض النطاق أدناه.
+      return [];
     } finally {
       clearTimeout(timer);
     }
-  }
+  };
 
-  if (ips.length === 0) {
-    // لا سجل A: نجرّب AAAA مرة واحدة قبل الرفض.
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), DNS_TIMEOUT_MS);
-    try {
-      const response = await fetch(
-        `https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(host)}&type=AAAA`,
-        { headers: { Accept: 'application/dns-json' }, signal: controller.signal }
-      );
-      if (response.ok) {
-        const body = (await response.json()) as { Answer?: { type: number; data: string }[] };
-        for (const answer of body.Answer ?? []) if (answer.type === 28) ips.push(answer.data);
-      }
-    } catch {
-      // يُرفض النطاق أدناه
-    } finally {
-      clearTimeout(timer);
-    }
-  }
+  const [v4, v6] = await Promise.all([query('A'), query('AAAA')]);
+  const ips = [...v4, ...v6];
 
+  // فشل مغلق: بلا أي عنوان معروف لا نسمح بالطلب.
   if (ips.length === 0) throw new BlockedUrlError(`تعذّر التحقق من عنوان النطاق: ${host}`);
   dnsCache.set(host, { ips, at: Date.now() });
   return ips;
@@ -297,14 +282,27 @@ function isRedirect(status: number): boolean {
   return status === 301 || status === 302 || status === 303 || status === 307 || status === 308;
 }
 
-async function readBounded(response: Response, maxBytes: number): Promise<string> {
+function abortError(): Error {
+  const error = new Error('aborted');
+  error.name = 'AbortError';
+  return error;
+}
+
+async function readBounded(response: Response, maxBytes: number, signal?: AbortSignal): Promise<string> {
   if (!response.body) return '';
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let total = 0;
   let text = '';
+  // بعض التنفيذات لا تلغي جسم الاستجابة عند إجهاض الطلب، فنربط القراءة بالإشارة صراحة.
+  const abortPromise = signal
+    ? new Promise<never>((_, reject) => {
+        if (signal.aborted) reject(abortError());
+        else signal.addEventListener('abort', () => reject(abortError()), { once: true });
+      })
+    : null;
   while (true) {
-    const { done, value } = await reader.read();
+    const { done, value } = abortPromise ? await Promise.race([reader.read(), abortPromise]) : await reader.read();
     if (done) break;
     total += value.byteLength;
     if (total > maxBytes) {
@@ -327,74 +325,81 @@ export async function safeFetchText(raw: string, options: SafeFetchOptions = {})
   const maxBytes = options.maxBytes ?? MAX_RESPONSE_BYTES;
   const init = options.init ?? {};
 
-  let current = await assertSafeUrl(raw, options);
+  const current = await assertSafeUrl(raw, options);
 
   for (let attempt = 0; attempt < 3; attempt += 1) {
+    // مهلة واحدة تغطي السلسلة كاملة: الطلب، وكل تحويلة، وقراءة الجسم.
+    // بدون ذلك يبقى الجسم بلا سقف زمني ويمكن لمزوّد بطيء أن يعلّق التنفيذ.
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
-    let response: Response;
     try {
-      response = await fetchImpl(current.toString(), {
-        ...init,
-        redirect: 'manual',
-        signal: controller.signal,
-        headers: {
-          'User-Agent': 'PersonalRadar/0.1 (+personal research reader)',
-          Accept: '*/*',
-          ...((init.headers as Record<string, string> | undefined) ?? {})
-        }
-      });
-    } finally {
-      clearTimeout(timer);
-    }
-
-    if ((response.status === 503 || response.status === 429) && attempt < 2) {
-      const waitMs = attempt === 0 ? 3000 : 8000;
-      await new Promise((resolve) => setTimeout(resolve, waitMs));
-      continue;
-    }
-
-    let redirects = 0;
-    let currentResponse = response;
-    let currentUrl = current;
-    while (isRedirect(currentResponse.status)) {
-      const location = currentResponse.headers.get('location');
-      if (!location) throw new BlockedUrlError('تحويلة بلا وجهة');
-      if (redirects >= MAX_REDIRECTS) throw new BlockedUrlError('عدد التحويلات تجاوز الحد المسموح');
-      redirects += 1;
-      let next: URL;
+      let response: Response;
       try {
-        next = new URL(location, currentUrl);
-      } catch {
-        throw new BlockedUrlError('وجهة تحويل غير صالحة');
-      }
-      currentUrl = await assertSafeUrl(next.toString(), options);
-      const hopController = new AbortController();
-      const hopTimer = setTimeout(() => hopController.abort(), timeoutMs);
-      try {
-        currentResponse = await fetchImpl(currentUrl.toString(), {
+        response = await fetchImpl(current.toString(), {
           ...init,
           redirect: 'manual',
-          signal: hopController.signal,
+          signal: controller.signal,
           headers: {
             'User-Agent': 'PersonalRadar/0.1 (+personal research reader)',
             Accept: '*/*',
             ...((init.headers as Record<string, string> | undefined) ?? {})
           }
         });
-      } finally {
-        clearTimeout(hopTimer);
+      } catch (error) {
+        if ((error as Error).name === 'AbortError') throw new BlockedUrlError('انتهت مهلة الطلب');
+        throw error;
       }
-    }
 
-    const text = await readBounded(currentResponse, maxBytes);
-    return {
-      status: currentResponse.status,
-      ok: currentResponse.ok,
-      headers: currentResponse.headers,
-      text,
-      finalUrl: currentUrl.toString()
-    };
+      if ((response.status === 503 || response.status === 429) && attempt < 2) {
+        await new Promise((resolve) => setTimeout(resolve, attempt === 0 ? 3000 : 8000));
+        continue;
+      }
+
+      let redirects = 0;
+      let currentUrl = current;
+      while (isRedirect(response.status)) {
+        const location = response.headers.get('location');
+        if (!location) throw new BlockedUrlError('تحويلة بلا وجهة');
+        if (redirects >= MAX_REDIRECTS) throw new BlockedUrlError('عدد التحويلات تجاوز الحد المسموح');
+        redirects += 1;
+        let next: URL;
+        try {
+          next = new URL(location, currentUrl);
+        } catch {
+          throw new BlockedUrlError('وجهة تحويل غير صالحة');
+        }
+        // كل وجهة تُتحقق من جديد: البروتوكول، والاسم، وكل عناوين DNS الناتجة.
+        currentUrl = await assertSafeUrl(next.toString(), options);
+        response = await fetchImpl(currentUrl.toString(), {
+          ...init,
+          redirect: 'manual',
+          signal: controller.signal,
+          headers: {
+            'User-Agent': 'PersonalRadar/0.1 (+personal research reader)',
+            Accept: '*/*',
+            ...((init.headers as Record<string, string> | undefined) ?? {})
+          }
+        });
+      }
+
+      let text: string;
+      try {
+        text = await readBounded(response, maxBytes, controller.signal);
+      } catch (error) {
+        if ((error as Error).name === 'AbortError') throw new BlockedUrlError('انتهت مهلة قراءة الاستجابة');
+        throw error;
+      }
+
+      return {
+        status: response.status,
+        ok: response.ok,
+        headers: response.headers,
+        text,
+        finalUrl: currentUrl.toString()
+      };
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   throw new BlockedUrlError('تعذّر إكمال الطلب بعد إعادة المحاولة');
