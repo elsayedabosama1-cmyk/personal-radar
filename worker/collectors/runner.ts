@@ -118,7 +118,17 @@ export async function runIngestion(env: Env, options: { sourceId?: number; force
     ? env.DB.prepare('SELECT * FROM sources WHERE id = ?').bind(options.sourceId)
     : env.DB.prepare('SELECT * FROM sources WHERE enabled = 1 ORDER BY id');
 
-  const sources = (await sourcesQuery.all<SourceRow>()).results ?? [];
+  const allSources = (await sourcesQuery.all<SourceRow>()).results ?? [];
+  // Google News يحجم الطلبات المتتابعة من شبكات مراكز البيانات (503)، لذلك
+  // نسمح بمصدر Google واحد فقط في الدورة الواحدة: الأقدم تشغيلًا أولًا، والباقي
+  // ينتظر الدورة التالية. النتيجة: كل خلاصة تُحدَّث كل ساعتين تقريبًا بدلًا من
+  // أن تفشل كلها معًا.
+  const googleSources = allSources.filter((s) => s.key.startsWith('gnews-'));
+  const otherSources = allSources.filter((s) => !s.key.startsWith('gnews-'));
+  const nextGoogle = googleSources
+    .slice()
+    .sort((a, b) => String(a.last_run_at ?? '').localeCompare(String(b.last_run_at ?? '')))[0];
+  const sources = options.sourceId || !nextGoogle ? allSources : [...otherSources, nextGoogle];
   const perSource: IngestSummary['perSource'] = [];
   let itemsFound = 0;
   let itemsNew = 0;
@@ -137,6 +147,7 @@ export async function runIngestion(env: Env, options: { sourceId?: number; force
       continue;
     }
 
+    if (ran > 0) await new Promise((resolve) => setTimeout(resolve, 1500));
     const run = await env.DB.prepare('INSERT INTO collection_runs (source_id, started_at, status) VALUES (?, ?, ?)')
       .bind(source.id, nowIso(), 'running')
       .run();

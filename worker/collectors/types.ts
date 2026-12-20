@@ -55,8 +55,9 @@ export async function fetchText(url: string, init: RequestInit = {}, timeoutMs =
       }
     });
     // بعض المزودين (خصوصًا Google News) يردّ 503/429 مؤقتًا من شبكات مراكز البيانات.
-    if ((response.status === 503 || response.status === 429) && attempt < 1) {
-      await new Promise((resolve) => setTimeout(resolve, 2000));
+    if ((response.status === 503 || response.status === 429) && attempt < 2) {
+      const waitMs = attempt === 0 ? 3000 : 8000;
+      await new Promise((resolve) => setTimeout(resolve, waitMs));
       return fetchText(url, init, timeoutMs, attempt + 1);
     }
     return response;
