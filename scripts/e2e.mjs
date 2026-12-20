@@ -17,6 +17,7 @@ fs.mkdirSync(OUT, { recursive: true });
 
 const checks = [];
 const screenshots = [];
+let auditedTotal = 0;
 const record = (name, ok, detail = '') => {
   checks.push({ name, ok, detail });
   console.log(`${ok ? 'OK  ' : 'FAIL'} ${name}${detail ? ` — ${detail}` : ''}`);
@@ -137,20 +138,20 @@ async function auditInteractive() {
     const problems = [];
     const seen = new Set();
     const all = [...document.querySelectorAll(controls)];
-    // القوائم الطويلة (مثل ٣٤ مصدرًا) تُفحص بعيّنة موزّعة بدل كل صف، حفاظًا على زمن الاختبار.
-    const step = Math.max(1, Math.floor(all.length / 40));
-    const sample = all.filter((_, index) => index % step === 0);
-    for (const el of sample) {
+    let audited = 0;
+    let skippedDisabled = 0;
+    for (const el of all) {
       const style = getComputedStyle(el);
       if (style.visibility === 'hidden' || style.display === 'none' || style.pointerEvents === 'none') continue;
-      if (el.hasAttribute('disabled')) continue;
+      if (el.hasAttribute('disabled')) {
+        skippedDisabled += 1;
+        continue;
+      }
       el.scrollIntoView({ block: 'center', inline: 'center' });
       const rect = el.getBoundingClientRect();
       if (rect.width < 1 || rect.height < 1) continue;
       const label = (el.getAttribute('aria-label') || el.textContent || el.getAttribute('placeholder') || el.tagName).trim().slice(0, 40);
-      const key = `${el.tagName}:${label}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
+      audited += 1;
       // العناصر السطرية (روابط داخل نص) صندوقها يغطي مساحة لا تُرسم، فنستخدم أول مستطيل فعلي.
       const first = el.getClientRects()[0] ?? rect;
       const cx = Math.min(Math.max(first.left + first.width / 2, 1), window.innerWidth - 1);
@@ -163,7 +164,7 @@ async function auditInteractive() {
       if (rect.height < 30) problems.push({ kind: 'small', label, height: Math.round(rect.height) });
     }
     window.scrollTo(0, 0);
-    return problems;
+    return { problems, audited, skippedDisabled, total: all.length };
   });
 }
 
@@ -205,12 +206,14 @@ try {
     const hasError = await page.evaluate(() => Boolean(document.querySelector('.error-box')));
     record(`صفحة ${route.name}: تُفتح بعنوانها`, h1.includes(route.h1), `h1=«${h1.slice(0, 40)}»`);
     record(`صفحة ${route.name}: بلا رسالة خطأ`, !hasError);
-    const problems = await auditInteractive();
-    const blocked = problems.filter((problem) => problem.kind === 'blocked');
+    const audit = await auditInteractive();
+    const blocked = audit.problems.filter((problem) => problem.kind === 'blocked');
+    const smallDesktop = audit.problems.filter((problem) => problem.kind === 'small');
+    auditedTotal += audit.audited;
     record(
-      `صفحة ${route.name}: كل عنصر تفاعلي قابل للنقر (سطح المكتب)`,
-      blocked.length === 0,
-      blocked.length ? JSON.stringify(blocked.slice(0, 3)) : 'لا عناصر محجوبة'
+      `صفحة ${route.name}: كل عنصر تفاعلي قابل للنقر (${audit.audited}/${audit.total} عنصرًا، ${audit.skippedDisabled} معطّل)`,
+      blocked.length === 0 && smallDesktop.length === 0,
+      blocked.length || smallDesktop.length ? JSON.stringify([...blocked, ...smallDesktop].slice(0, 3)) : 'لا عناصر محجوبة'
     );
     await shot(`desktop-${route.name}`);
   }
@@ -623,10 +626,12 @@ try {
     await page.setViewport({ width: size.width, height: size.height, isMobile: size.width < 768, hasTouch: true });
     for (const route of size.routes) {
       await goto(route);
-      const problems = await auditInteractive();
+      const audit = await auditInteractive();
+      const problems = audit.problems;
       const blocked = problems.filter((problem) => problem.kind === 'blocked');
       const small = problems.filter((problem) => problem.kind === 'small');
-      record(`${size.tag}px ${route}: لا عنصر محجوب`, blocked.length === 0, blocked.length ? JSON.stringify(blocked.slice(0, 3)) : 'سليم');
+      auditedTotal += audit.audited;
+      record(`${size.tag}px ${route}: لا عنصر محجوب (${audit.audited}/${audit.total} عنصرًا)`, blocked.length === 0, blocked.length ? JSON.stringify(blocked.slice(0, 3)) : 'سليم');
       record(`${size.tag}px ${route}: أهداف اللمس أكبر من ٣٠ بكسل`, small.length === 0, small.length ? JSON.stringify(small.slice(0, 3)) : 'سليم');
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
       record(`${size.tag}px ${route}: بلا تمرير أفقي`, overflow <= 1, `فائض=${overflow}`);
@@ -653,10 +658,12 @@ const report = {
   base,
   total: checks.length,
   failed: failures.length,
+  interactive_elements_audited: auditedTotal,
   checks,
   screenshots,
   consoleErrors
 };
 fs.writeFileSync(path.join(OUT, 'e2e-report.json'), JSON.stringify(report, null, 2));
-console.log(`\n${failures.length === 0 ? 'نجح' : 'فشل'}: ${checks.length} فحصًا، ${failures.length} إخفاق.`);
+console.log(`\nعناصر تفاعلية مفحوصة: ${auditedTotal}`);
+console.log(`${failures.length === 0 ? 'نجح' : 'فشل'}: ${checks.length} فحصًا، ${failures.length} إخفاق.`);
 process.exit(failures.length === 0 ? 0 : 1);
