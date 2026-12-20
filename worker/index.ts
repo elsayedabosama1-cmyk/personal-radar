@@ -4,6 +4,7 @@ import { requireAuth } from './lib/auth';
 import { health, overview } from './api/overview';
 import { getTopic, listTopics, mergeTopics, patchTopic, reviewClaim, splitTopic } from './api/topics';
 import { createSource, listSources, patchSource, runAllSources, runSource } from './api/sources';
+import { diagnostics } from './api/diagnostics';
 import { createLocation, deleteLocation, listLocations, patchLocation } from './api/locations';
 import { accountsMap, contentLab, createReport, getReport, getSettings, listAlerts, listClaims, listItems, listReports, patchAlert, patchSettings, runMaintenance } from './api/library';
 import { login, logout, me } from './api/auth';
@@ -41,6 +42,7 @@ const ROUTES: Route[] = [
   { method: 'PATCH', pattern: /^\/api\/sources\/(?<id>\d+)$/, handler: patchSource },
   { method: 'POST', pattern: /^\/api\/sources\/(?<id>\d+)\/run$/, handler: runSource },
   { method: 'POST', pattern: /^\/api\/ingest\/run$/, handler: runAllSources },
+  { method: 'GET', pattern: /^\/api\/diagnostics$/, handler: diagnostics },
   { method: 'GET', pattern: /^\/api\/locations$/, handler: listLocations },
   { method: 'POST', pattern: /^\/api\/locations$/, handler: createLocation },
   { method: 'PATCH', pattern: /^\/api\/locations\/(?<id>\d+)$/, handler: patchLocation },

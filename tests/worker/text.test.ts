@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canonicalUrl, normalizeArabic, jaccard, slugify, stripHtml, tokenize, truncate } from '../../worker/lib/text';
+import { unwrapRedirectUrl, canonicalUrl, normalizeArabic, jaccard, slugify, stripHtml, tokenize, truncate } from '../../worker/lib/text';
 
 describe('normalizeArabic', () => {
   it('يوحّد الألف والهمزة والتاء المربوطة ويحذف التشكيل', () => {
@@ -58,5 +58,22 @@ describe('truncate وslugify', () => {
     const slug = slugify('انقطاع المياه في المحلة الكبرى');
     expect(slug.length).toBeGreaterThan(3);
     expect(slug).not.toContain(' ');
+  });
+});
+
+describe('unwrapRedirectUrl', () => {
+  it('يستخرج الخبر الأصلي من رابط تحويل Bing News', () => {
+    const bing = 'http://www.bing.com/news/apiclick.aspx?ref=FexRss&aid=&url=https%3a%2f%2fwww.cairo24.com%2f2550735&mkt=en-us';
+    expect(unwrapRedirectUrl(bing)).toBe('https://www.cairo24.com/2550735');
+  });
+
+  it('يترك الروابط المباشرة كما هي', () => {
+    expect(unwrapRedirectUrl('https://www.vetogate.com/5794943')).toBe('https://www.vetogate.com/5794943');
+    expect(unwrapRedirectUrl('ليس رابطًا')).toBe('ليس رابطًا');
+  });
+
+  it('لا يتبع تحويلًا إلى وجهة غير http', () => {
+    const bad = 'https://www.bing.com/news/apiclick.aspx?url=javascript%3Aalert(1)';
+    expect(unwrapRedirectUrl(bad)).toBe(bad);
   });
 });

@@ -113,7 +113,7 @@ try {
   const navItems = await page.evaluate(() =>
     [...document.querySelectorAll('.sidebar a')].map((a) => ({ href: a.getAttribute('href'), text: (a.textContent || '').trim() }))
   );
-  record('UI: القائمة الجانبية تعرض ٩ شاشات', navItems.length === 9, `${navItems.length} رابطًا`);
+  record('UI: القائمة الجانبية تعرض ١٠ شاشات', navItems.length === 10, `${navItems.length} رابطًا`);
 
   const expectedH1 = {
     '/': 'الرادار',
@@ -124,7 +124,8 @@ try {
     '/reports': 'التقرير',
     '/sources': 'المصادر',
     '/dictionary': 'المناطق',
-    '/settings': 'الإعدادات'
+    '/settings': 'الإعدادات',
+    '/health': 'التغطية'
   };
 
   let navOk = 0;

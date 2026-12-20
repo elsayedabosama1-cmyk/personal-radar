@@ -4,7 +4,7 @@ import { collectRss } from './rss';
 import { collectHtml } from './html';
 import { collectYoutube } from './youtube';
 import { collectTelegram } from './telegram';
-import { canonicalUrl, sha256Hex, truncate } from '../lib/text';
+import { canonicalUrl, sha256Hex, truncate , unwrapRedirectUrl } from '../lib/text';
 import { nowIso , sanitizePublishedAt } from '../lib/time';
 import { classifyCategory, loadLocations, matchLocations, prepareLocations, resolveGeoScope } from '../analysis/geo';
 import { assignPendingItems } from '../analysis/cluster';
@@ -64,7 +64,8 @@ export async function storeItems(env: Env, source: SourceRow, rawItems: RawItem[
     // وقت النشر يُنقّى أولًا (لا توقيت مستقبلي)، ثم تُطبَّق نافذة الرصد عليه.
     const publishedAt = sanitizePublishedAt(raw.publishedAt);
     if (publishedAt && publishedAt < cutoff) continue;
-    const canonical = canonicalUrl(raw.url);
+    const targetUrl = unwrapRedirectUrl(raw.url);
+    const canonical = canonicalUrl(targetUrl);
     const contentHash = await sha256Hex(`${canonical}|${raw.title}`);
     const titleHash = await sha256Hex(raw.title.toLowerCase());
     const text = `${raw.title} ${raw.excerpt ?? ''}`;
@@ -86,7 +87,7 @@ export async function storeItems(env: Env, source: SourceRow, rawItems: RawItem[
       .bind(
         source.id,
         raw.externalId,
-        raw.url,
+        targetUrl,
         canonical,
         truncate(raw.title, 240),
         raw.excerpt ? truncate(raw.excerpt, 600) : null,

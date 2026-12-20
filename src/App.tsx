@@ -12,6 +12,7 @@ import ReportsPage from './pages/ReportsPage';
 import SourcesPage from './pages/SourcesPage';
 import DictionaryPage from './pages/DictionaryPage';
 import SettingsPage from './pages/SettingsPage';
+import DiagnosticsPage from './pages/DiagnosticsPage';
 import LoginPage from './pages/LoginPage';
 
 const NAV = [
@@ -23,7 +24,8 @@ const NAV = [
   { to: '/reports', label: 'التقرير الذكي', icon: '▧', group: 'التحليل' },
   { to: '/sources', label: 'مصادر الرصد', icon: '⌁', group: 'الإدارة' },
   { to: '/dictionary', label: 'قاموس المناطق', icon: '⌗', group: 'الإدارة' },
-  { to: '/settings', label: 'الإعدادات', icon: '⚙', group: 'الإدارة' }
+  { to: '/settings', label: 'الإعدادات', icon: '⚙', group: 'الإدارة' },
+  { to: '/health', label: 'سجل الأخطاء والتغطية', icon: '⚑', group: 'الإدارة' }
 ];
 interface AuthState { loading: boolean; authenticated: boolean; configured: boolean; reason: string | null; }
 
@@ -109,6 +111,7 @@ export default function App() {
             <Route path="/sources" element={<SourcesPage />} />
             <Route path="/dictionary" element={<DictionaryPage />} />
             <Route path="/settings" element={<SettingsPage />} />
+            <Route path="/health" element={<DiagnosticsPage />} />
           </Routes>
         </div>
         <nav className="mobile-nav">{NAV.slice(0, 5).map((item) => <NavLink key={item.to} to={item.to} end={item.to === '/'} onClick={() => setMenuOpen(false)} className={({ isActive }) => isActive ? 'active' : ''}><span>{item.icon}</span>{item.label}</NavLink>)}</nav>

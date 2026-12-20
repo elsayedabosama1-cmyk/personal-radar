@@ -11,6 +11,9 @@ export default function TopicDetailPage() {
   const { data, loading, error, reload } = useApi<TopicDetail>(id ? `/api/topics/${id}` : null, [id]);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [mergeOpen, setMergeOpen] = useState(false);
+  const [mergeTarget, setMergeTarget] = useState<number | null>(null);
+  const [mergeOptions, setMergeOptions] = useState<{ id: number; title: string; item_count: number }[]>([]);
 
   if (loading) return <Loading />;
   if (error) return <ErrorBox message={error} />;
@@ -32,10 +35,28 @@ export default function TopicDetailPage() {
     }
   };
 
+  const openMerge = async () => {
+    setActionError(null);
+    setMergeOpen(true);
+    try {
+      const list = await api<{ topics: { id: number; title: string; item_count: number }[] }>('/api/topics?limit=50&sort=score');
+      setMergeOptions((list.topics ?? []).filter((candidate) => String(candidate.id) !== String(topic.id)));
+    } catch (err) {
+      setActionError((err as Error).message);
+    }
+  };
+
   const merge = async () => {
-    const raw = window.prompt('معرّف القضية الهدف للدمج (سيتم نقل المنشورات ثم أرشفة هذه القضية):');
-    const targetId = Number(raw);
-    if (!targetId) return;
+    const targetId = mergeTarget;
+    if (!targetId) {
+      setActionError('اختر القضية الهدف أولًا.');
+      return;
+    }
+    const target = mergeOptions.find((candidate) => candidate.id === targetId);
+    const confirmed = window.confirm(
+      `سيتم نقل منشورات هذه القضية إلى «${target?.title ?? targetId}» ثم أرشفة القضية الحالية. المتابعة؟`
+    );
+    if (!confirmed) return;
     setBusy(true);
     setActionError(null);
     try {
@@ -49,6 +70,8 @@ export default function TopicDetailPage() {
   };
 
   const archive = async () => {
+    const confirmed = window.confirm('أرشفة القضية؟ ستختفي من القوائم النشطة ويمكن الرجوع إليها من الأرشيف.');
+    if (!confirmed) return;
     setBusy(true);
     setActionError(null);
     try {
@@ -80,7 +103,7 @@ export default function TopicDetailPage() {
             </div>
           </div>
           <div className="toolbar" style={{ marginBottom: 0 }}>
-            <button className="btn" onClick={merge} disabled={busy}>
+            <button className="btn" onClick={openMerge} disabled={busy}>
               دمج في قضية أخرى
             </button>
             <button className="btn danger" onClick={archive} disabled={busy}>
@@ -88,6 +111,32 @@ export default function TopicDetailPage() {
             </button>
           </div>
         </div>
+        {mergeOpen ? (
+          <div className="card" style={{ marginTop: 12 }}>
+            <h3>دمج القضية في قضية أخرى</h3>
+            <p className="hint">تُنقل كل منشورات هذه القضية إلى القضية الهدف، ثم تُؤرشف هذه القضية. لا يُحذف أي منشور.</p>
+            <div className="toolbar">
+              <select
+                value={mergeTarget ?? ''}
+                onChange={(e) => setMergeTarget(e.target.value ? Number(e.target.value) : null)}
+                aria-label="القضية الهدف"
+              >
+                <option value="">— اختر القضية الهدف —</option>
+                {mergeOptions.map((candidate) => (
+                  <option key={candidate.id} value={candidate.id}>
+                    {candidate.title.slice(0, 70)} ({candidate.item_count} منشورًا)
+                  </option>
+                ))}
+              </select>
+              <button className="btn primary" onClick={merge} disabled={busy || !mergeTarget}>
+                تأكيد الدمج
+              </button>
+              <button className="btn" onClick={() => { setMergeOpen(false); setMergeTarget(null); }} disabled={busy}>
+                إلغاء
+              </button>
+            </div>
+          </div>
+        ) : null}
         {actionError ? <div className="error-box" style={{ marginTop: 10 }}>{actionError}</div> : null}
         <p className="hint" style={{ marginTop: 12 }}>{topic.summary}</p>
         <p className="hint">

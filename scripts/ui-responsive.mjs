@@ -41,7 +41,8 @@ const SCREENS = [
   { name: 'reports', path: '/reports', expect: 'التقرير' },
   { name: 'sources', path: '/sources', expect: 'المصادر' },
   { name: 'dictionary', path: '/dictionary', expect: 'المناطق' },
-  { name: 'settings', path: '/settings', expect: 'الإعدادات' }
+  { name: 'settings', path: '/settings', expect: 'الإعدادات' },
+  { name: 'diagnostics', path: '/health', expect: 'التغطية' }
 ];
 
 const password = fs.readFileSync(PASS_FILE, 'utf8').trim();

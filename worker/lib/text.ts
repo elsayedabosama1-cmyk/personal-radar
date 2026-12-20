@@ -95,6 +95,25 @@ export function canonicalUrl(raw: string): string {
   }
 }
 
+/**
+ * بعض الخلاصات (Bing News) تعطي رابط تحويل داخلها بدل رابط الخبر الأصلي.
+ * نستخرج العنوان الحقيقي حتى يفتح المستخدم المصدر مباشرة، لا صفحة وسيط.
+ */
+export function unwrapRedirectUrl(raw: string): string {
+  try {
+    const url = new URL(raw);
+    const host = url.hostname.toLowerCase();
+    const isBingRedirect = host.endsWith('bing.com') && url.pathname.toLowerCase().includes('apiclick');
+    if (isBingRedirect) {
+      const target = url.searchParams.get('url');
+      if (target && isHttpUrl(target)) return target;
+    }
+    return raw;
+  } catch {
+    return raw;
+  }
+}
+
 export function isHttpUrl(raw: string): boolean {
   try {
     const u = new URL(raw);
