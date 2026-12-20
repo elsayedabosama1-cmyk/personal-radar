@@ -1,8 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.elsayed.personalradar"
-    android:versionCode="3"
-    android:versionName="1.2.0">
+    android:versionCode="4"
+    android:versionName="1.2.1">
+
+    <!-- الحد الأدنى ٢٤ (أندرويد ٧) لأن أندرويد ١٤ يرفض تثبيت تطبيق targetSdk أقل من ٢٣ -->
+    <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
+
+    <!-- لا نشترط أي عتاد: التطبيق شاشة WebView فقط، فلا نمنع أي هاتف -->
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+    <uses-feature android:name="android.hardware.faketouch" android:required="false" />
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
