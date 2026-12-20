@@ -54,7 +54,7 @@ html,body{overflow-x:clip}
 .stat-hint{color:var(--muted);font-size:10px;overflow-wrap:anywhere}
 input.invalid,select.invalid{border-color:#713d45}
 .field-error{font-size:9.5px;color:#ffc1c4;flex-basis:100%;text-align:end}
-.checkbox-label{display:inline-flex;align-items:center;gap:6px;font-size:10.5px;color:var(--muted)}
+.checkbox-label{display:inline-flex;align-items:center;gap:6px;font-size:10.5px;color:var(--muted);min-height:32px}
 .link-button{background:transparent;border:0;color:var(--accent);text-decoration:underline;font:inherit;padding:0;cursor:pointer}
 .item-link.selected{background:#142338;border-color:#2a4058}
 .system-pill.warn{border-color:#70552c;color:#f3d28d}
