@@ -5,7 +5,7 @@ import { collectHtml } from './html';
 import { collectYoutube } from './youtube';
 import { collectTelegram } from './telegram';
 import { canonicalUrl, sha256Hex, truncate } from '../lib/text';
-import { nowIso } from '../lib/time';
+import { nowIso , sanitizePublishedAt } from '../lib/time';
 import { classifyCategory, loadLocations, matchLocations, prepareLocations, resolveGeoScope } from '../analysis/geo';
 import { assignPendingItems } from '../analysis/cluster';
 import { readTrendSettings, refreshTrend } from '../analysis/trend';
@@ -61,8 +61,9 @@ export async function storeItems(env: Env, source: SourceRow, rawItems: RawItem[
 
   for (const raw of rawItems.slice(0, maxItems)) {
     if (!raw.url || !raw.title) continue;
-    // نافذة الرصد: نتجاهل أي منشور أقدم من النافذة المضبوطة (افتراضيًا ٤٨ ساعة).
-    if (raw.publishedAt && raw.publishedAt < cutoff) continue;
+    // وقت النشر يُنقّى أولًا (لا توقيت مستقبلي)، ثم تُطبَّق نافذة الرصد عليه.
+    const publishedAt = sanitizePublishedAt(raw.publishedAt);
+    if (publishedAt && publishedAt < cutoff) continue;
     const canonical = canonicalUrl(raw.url);
     const contentHash = await sha256Hex(`${canonical}|${raw.title}`);
     const titleHash = await sha256Hex(raw.title.toLowerCase());
@@ -92,7 +93,7 @@ export async function storeItems(env: Env, source: SourceRow, rawItems: RawItem[
         raw.body ? truncate(raw.body, 8000) : null,
         raw.author,
         source.platform,
-        raw.publishedAt,
+        publishedAt,
         contentHash,
         titleHash,
         raw.engagement ? JSON.stringify(raw.engagement) : null,

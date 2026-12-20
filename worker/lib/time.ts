@@ -31,3 +31,15 @@ export function parseDateSafe(value: string | null | undefined): string | null {
   if (Number.isNaN(d.getTime())) return null;
   return d.toISOString();
 }
+
+/**
+ * لا نعرض وقت نشر في المستقبل: بعض المصادر المصرية تكتب توقيتها المحلي (UTC+2) بلا منطقة زمنية
+ * فيُقرأ على أنه UTC. لو التوقيت بعد الآن بهامش ٥ دقائق نعتبره غير موثوق ونرجعه null،
+ * فتستخدم الواجهة وقت الرصد بدلًا منه.
+ */
+export function sanitizePublishedAt(value: string | null | undefined, now: Date = new Date()): string | null {
+  const iso = parseDateSafe(value);
+  if (!iso) return null;
+  if (new Date(iso).getTime() > now.getTime() + 5 * 60_000) return null;
+  return iso;
+}
