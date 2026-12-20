@@ -114,11 +114,14 @@ export async function runIngestion(env: Env, options: { sourceId?: number; force
   const startedAt = nowIso();
   const settings = await getSettings(env);
   const maxItems = Number(settings.get('sources.max_items_per_run') ?? '40');
+  // حد الطلبات الفرعية لكل تنفيذ Worker (٥٠ في الخطة المجانية) يفرض عدم تشغيل كل المصادر في دورة واحدة.
+  // نأخذ الأقدم تشغيلًا أولًا حتى تُغطّى كل المصادر على دورات متتالية.
+  const maxSources = Number(settings.get('sources.max_sources_per_run') ?? '10');
   const retention = readRetention(settings);
 
   const sourcesQuery = options.sourceId
     ? env.DB.prepare('SELECT * FROM sources WHERE id = ?').bind(options.sourceId)
-    : env.DB.prepare('SELECT * FROM sources WHERE enabled = 1 ORDER BY id');
+    : env.DB.prepare('SELECT * FROM sources WHERE enabled = 1 ORDER BY COALESCE(last_run_at, \'1970-01-01\') ASC, id ASC LIMIT ?').bind(maxSources);
 
   const allSources = (await sourcesQuery.all<SourceRow>()).results ?? [];
   // Google News يحجم الطلبات المتتابعة من شبكات مراكز البيانات (503)، لذلك
@@ -138,6 +141,8 @@ export async function runIngestion(env: Env, options: { sourceId?: number; force
   let ran = 0;
 
   for (const source of sources) {
+    // لا نتجاوز ميزانية الطلبات الفرعية للتنفيذ الواحد؛ الباقي في الدورة التالية.
+    if (!options.sourceId && ran >= maxSources) break;
     if (!isDue(source, options.force ?? false)) continue;
     if (source.status === 'needs_setup' && source.access !== 'public') {
       perSource.push({ key: source.key, status: 'skipped', found: 0, added: 0, error: 'المصدر يحتاج إعدادًا/صلاحية' });

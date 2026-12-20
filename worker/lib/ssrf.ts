@@ -193,7 +193,9 @@ export const resolveHostIps: Resolver = async (host) => {
   if (cached && Date.now() - cached.at < DNS_CACHE_TTL_MS) return cached.ips;
 
   const ips: string[] = [];
-  for (const type of ['A', 'AAAA']) {
+  // استعلام A أولًا؛ نلجأ إلى AAAA فقط لو لم يوجد أي عنوان IPv4.
+  // السبب: كل طلب DoH يُحتسب ضمن حد الطلبات الفرعية لكل تنفيذ Worker (٥٠ في الخطة المجانية).
+  for (const type of ips.length === 0 ? ['A'] : []) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), DNS_TIMEOUT_MS);
     try {
@@ -208,6 +210,26 @@ export const resolveHostIps: Resolver = async (host) => {
       }
     } catch {
       // تجاهل نوعًا فاشلًا؛ لو فشل النوعان معًا سيُرفض النطاق أدناه.
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  if (ips.length === 0) {
+    // لا سجل A: نجرّب AAAA مرة واحدة قبل الرفض.
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), DNS_TIMEOUT_MS);
+    try {
+      const response = await fetch(
+        `https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(host)}&type=AAAA`,
+        { headers: { Accept: 'application/dns-json' }, signal: controller.signal }
+      );
+      if (response.ok) {
+        const body = (await response.json()) as { Answer?: { type: number; data: string }[] };
+        for (const answer of body.Answer ?? []) if (answer.type === 28) ips.push(answer.data);
+      }
+    } catch {
+      // يُرفض النطاق أدناه
     } finally {
       clearTimeout(timer);
     }
