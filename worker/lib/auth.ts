@@ -28,24 +28,73 @@ function timingSafeEqualStr(a: string, b: string): boolean {
 }
 
 export function enrollmentConfigured(env: Env): boolean {
-  return Boolean(env.ENROLL_CODE || env.ADMIN_PASSWORD) || env.DEV_NO_AUTH === '1';
+  return Boolean(env.ENROLL_CODE) || env.DEV_NO_AUTH === '1';
 }
 
 /**
- * مقارنة رمز التسجيل: ENROLL_CODE أساسًا، وADMIN_PASSWORD كرمز احتياطي حتى لا يُقفل
- * المستخدم خارج تطبيقه لو فقد رابط التسجيل. المقارنة على التجزئة وبزمن ثابت.
+ * رمز الاسترجاع: سرّ الخادم ENROLL_CODE. لا يُقبل إلا حين لا يوجد أي جهاز نشط
+ * (أول تسجيل أو فقدان كل الأجهزة)، فلا يصلح لإضافة جهاز ثانٍ على جهاز مسروق.
+ * كلمة المرور القديمة (ADMIN_PASSWORD) لم تعد طريقًا للتسجيل إطلاقًا.
  */
-export async function verifyEnrollCode(env: Env, candidate: string): Promise<boolean> {
-  const secrets = [env.ENROLL_CODE, env.ADMIN_PASSWORD].filter(
-    (value): value is string => typeof value === 'string' && value.length > 0
-  );
-  if (!candidate || secrets.length === 0) return false;
-  const candidateHash = await sha256Hex(candidate);
-  let matched = false;
-  for (const secret of secrets) {
-    if (timingSafeEqualStr(candidateHash, await sha256Hex(secret))) matched = true;
-  }
-  return matched;
+export async function matchesRecoveryCode(env: Env, candidate: string): Promise<boolean> {
+  if (!env.ENROLL_CODE || !candidate) return false;
+  return timingSafeEqualStr(await sha256Hex(candidate), await sha256Hex(env.ENROLL_CODE));
+}
+
+export async function activeDeviceCount(env: Env): Promise<number> {
+  const row = await env.DB.prepare('SELECT COUNT(*) AS c FROM devices WHERE revoked = 0 AND expires_at > ?')
+    .bind(nowIso())
+    .first<{ c: number }>();
+  return Number(row?.c ?? 0);
+}
+
+export const INVITE_TTL_MINUTES = 60;
+
+export interface InviteRecord {
+  id: number;
+  code: string;
+  expiresAt: string;
+}
+
+/** رابط تسجيل لمرة واحدة: الرمز يُعاد مرة واحدة فقط، والمخزَّن تجزئته. */
+export async function createInvite(
+  env: Env,
+  options: { label?: string | null; ttlMinutes?: number } = {}
+): Promise<InviteRecord> {
+  const code = b64url(crypto.getRandomValues(new Uint8Array(24)));
+  const codeHash = await sha256Hex(code);
+  const ttl = Math.min(Math.max(options.ttlMinutes ?? INVITE_TTL_MINUTES, 5), 24 * 60);
+  const expiresAt = new Date(Date.now() + ttl * 60_000).toISOString();
+  const label = (options.label ?? '').trim().slice(0, 80) || null;
+  const result = await env.DB.prepare(
+    'INSERT INTO enroll_invites (code_hash, label, created_at, expires_at) VALUES (?, ?, ?, ?)'
+  )
+    .bind(codeHash, label, nowIso(), expiresAt)
+    .run();
+  return { id: Number(result.meta?.last_row_id ?? 0), code, expiresAt };
+}
+
+/**
+ * يستهلك الدعوة ذرّيًا: التحديث مشروط بـ`used_at IS NULL`، فلو تشارك شخصان نفس الرابط
+ * في اللحظة نفسها ينجح واحد فقط.
+ */
+export async function consumeInvite(env: Env, code: string): Promise<{ ok: boolean; id?: number }> {
+  if (!code) return { ok: false };
+  const codeHash = await sha256Hex(code);
+  const row = await env.DB.prepare('SELECT id, expires_at, used_at, revoked FROM enroll_invites WHERE code_hash = ?')
+    .bind(codeHash)
+    .first<{ id: number; expires_at: string; used_at: string | null; revoked: number }>();
+  if (!row || row.revoked || row.used_at) return { ok: false };
+  if (new Date(row.expires_at).getTime() <= Date.now()) return { ok: false };
+  const update = await env.DB.prepare('UPDATE enroll_invites SET used_at = ? WHERE id = ? AND used_at IS NULL')
+    .bind(nowIso(), row.id)
+    .run();
+  if (!update.meta?.changes) return { ok: false };
+  return { ok: true, id: row.id };
+}
+
+export async function markInviteUsed(env: Env, inviteId: number, deviceId: number): Promise<void> {
+  await env.DB.prepare('UPDATE enroll_invites SET used_device_id = ? WHERE id = ?').bind(deviceId, inviteId).run();
 }
 
 export function parseCookies(req: Request): Record<string, string> {

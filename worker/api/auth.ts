@@ -1,15 +1,20 @@
 import type { Ctx } from '../env';
 import { fail, json, readJson } from '../lib/http';
 import {
+  activeDeviceCount,
   clearedCookies,
+  consumeInvite,
   createDevice,
+  createInvite,
   deviceCookie,
   enrollmentConfigured,
+  INVITE_TTL_MINUTES,
+  markInviteUsed,
+  matchesRecoveryCode,
   rateLimitLogin,
   recordLoginAttempt,
   requireAuth,
-  revokeCurrent,
-  verifyEnrollCode
+  revokeCurrent
 } from '../lib/auth';
 import { extractEnrollCode } from '../../shared/enroll-code';
 
@@ -36,16 +41,26 @@ export async function enroll(ctx: Ctx): Promise<Response> {
   const limit = await rateLimitLogin(ctx.env, ip);
   if (!limit.allowed) return fail('محاولات كثيرة. حاول بعد ١٥ دقيقة.', 429, 'rate_limited');
 
-  const ok = await verifyEnrollCode(ctx.env, code);
-  await recordLoginAttempt(ctx.env, ip, ok);
-  if (!ok) return fail('رمز التسجيل غير صحيح', 401, 'invalid_code');
+  // ١) رابط دعوة لمرة واحدة (ساعة واحدة) — الطريق العادي لإضافة جهاز.
+  const invite = await consumeInvite(ctx.env, code);
+  let mode: 'invite' | 'recovery' | null = invite.ok ? 'invite' : null;
+
+  // ٢) رمز الاسترجاع: يعمل فقط حين لا يوجد أي جهاز نشط، فلا يفتح بابًا دائمًا.
+  if (!mode && (await activeDeviceCount(ctx.env)) === 0 && (await matchesRecoveryCode(ctx.env, code))) {
+    mode = 'recovery';
+  }
+
+  await recordLoginAttempt(ctx.env, ip, Boolean(mode));
+  if (!mode) return fail('رمز التسجيل غير صحيح أو منتهٍ أو مستخدم من قبل', 401, 'invalid_code');
 
   const device = await createDevice(ctx.env, {
     label: body?.label ?? null,
     userAgent: ctx.req.headers.get('User-Agent')
   });
+  if (mode === 'invite' && invite.id) await markInviteUsed(ctx.env, invite.id, device.id);
+
   return withCookies(
-    { ok: true, device_id: device.id, token: device.token, expires_at: device.expiresAt },
+    { ok: true, mode, device_id: device.id, token: device.token, expires_at: device.expiresAt },
     [deviceCookie(ctx.env, device.token)]
   );
 }
@@ -124,5 +139,65 @@ export async function revokeEnrolledDevice(ctx: Ctx): Promise<Response> {
   if (!Number.isInteger(id) || id <= 0) return fail('معرّف الجهاز مطلوب', 400, 'device_id_required');
   const result = await ctx.env.DB.prepare('UPDATE devices SET revoked = 1 WHERE id = ?').bind(id).run();
   if (!result.meta?.changes) return fail('الجهاز غير موجود', 404, 'device_not_found');
+  return json({ ok: true, id });
+}
+
+/** ينشئ رابط تسجيل لمرة واحدة — يتطلب جهازًا مسجَّلًا، فلا يُصدره أحد غير المستخدم. */
+export async function createEnrollInvite(ctx: Ctx): Promise<Response> {
+  const body = await readJson<{ label?: string }>(ctx.req);
+  const invite = await createInvite(ctx.env, { label: body?.label ?? null });
+  const origin = new URL(ctx.req.url).origin;
+  return json({
+    ok: true,
+    id: invite.id,
+    code: invite.code,
+    url: `${origin}/#enroll=${invite.code}`,
+    expires_at: invite.expiresAt,
+    ttl_minutes: INVITE_TTL_MINUTES
+  });
+}
+
+/** الدعوات القائمة (بلا أي رمز: المخزَّن تجزئة فقط). */
+export async function listEnrollInvites(ctx: Ctx): Promise<Response> {
+  const rows = await ctx.env.DB.prepare(
+    `SELECT id, label, created_at, expires_at, used_at, used_device_id, revoked
+       FROM enroll_invites
+      ORDER BY id DESC
+      LIMIT 50`
+  ).all<{
+    id: number;
+    label: string | null;
+    created_at: string;
+    expires_at: string;
+    used_at: string | null;
+    used_device_id: number | null;
+    revoked: number;
+  }>();
+  const now = Date.now();
+  return json({
+    invites: (rows.results ?? []).map((row) => ({
+      id: row.id,
+      label: row.label ?? '',
+      created_at: row.created_at,
+      expires_at: row.expires_at,
+      used_at: row.used_at,
+      used_device_id: row.used_device_id,
+      status: row.revoked
+        ? 'revoked'
+        : row.used_at
+          ? 'used'
+          : new Date(row.expires_at).getTime() <= now
+            ? 'expired'
+            : 'active'
+    }))
+  });
+}
+
+export async function revokeEnrollInvite(ctx: Ctx): Promise<Response> {
+  const body = await readJson<{ id?: number }>(ctx.req);
+  const id = Number(body?.id);
+  if (!Number.isInteger(id) || id <= 0) return fail('معرّف الدعوة مطلوب', 400, 'invite_id_required');
+  const result = await ctx.env.DB.prepare('UPDATE enroll_invites SET revoked = 1 WHERE id = ?').bind(id).run();
+  if (!result.meta?.changes) return fail('الدعوة غير موجودة', 404, 'invite_not_found');
   return json({ ok: true, id });
 }

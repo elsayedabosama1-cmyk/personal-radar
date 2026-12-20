@@ -7,7 +7,7 @@ import { createSource, listSources, patchSource, runAllSources, runSource } from
 import { diagnostics } from './api/diagnostics';
 import { createLocation, deleteLocation, listLocations, patchLocation } from './api/locations';
 import { accountsMap, contentLab, createReport, getReport, getSettings, listAlerts, listClaims, listItems, listReports, patchAlert, patchSettings, runMaintenance } from './api/library';
-import { enroll, listEnrolledDevices, logout, me, revokeEnrolledDevice } from './api/auth';
+import { createEnrollInvite, enroll, listEnrollInvites, listEnrolledDevices, logout, me, revokeEnrollInvite, revokeEnrolledDevice } from './api/auth';
 import { disableDevice, listDevices, pollAlerts, registerDevice } from './api/push';
 import { runIngestion } from './collectors/runner';
 import { cairoDateString, cairoHour } from './lib/time';
@@ -29,6 +29,9 @@ const ROUTES: Route[] = [
   { method: 'GET', pattern: /^\/api\/auth\/me$/, handler: me, public: true },
   { method: 'GET', pattern: /^\/api\/auth\/devices$/, handler: listEnrolledDevices },
   { method: 'POST', pattern: /^\/api\/auth\/devices\/revoke$/, handler: revokeEnrolledDevice },
+  { method: 'POST', pattern: /^\/api\/auth\/invites$/, handler: createEnrollInvite },
+  { method: 'GET', pattern: /^\/api\/auth\/invites$/, handler: listEnrollInvites },
+  { method: 'POST', pattern: /^\/api\/auth\/invites\/revoke$/, handler: revokeEnrollInvite },
   { method: 'GET', pattern: /^\/api\/overview$/, handler: overview },
   { method: 'GET', pattern: /^\/api\/topics$/, handler: listTopics },
   { method: 'GET', pattern: /^\/api\/topics\/(?<id>\d+)$/, handler: getTopic },

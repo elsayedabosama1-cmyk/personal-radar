@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { ENROLL_CODE, enroll, prepareDatabase, startServer } from './lib/harness.mjs';
+import { ENROLL_CODE, enroll, execLocal, prepareDatabase, startServer } from './lib/harness.mjs';
 
 const ROOT = path.resolve(new URL('.', import.meta.url).pathname, '..');
 const OUT = process.env.PR_ARTIFACTS_DIR ?? '/downloads/e2e';
@@ -53,47 +53,88 @@ try {
   const noCode = await call('/api/auth/enroll', { method: 'POST', body: JSON.stringify({}) });
   record('تسجيل: طلب بلا رمز يرجع 400', noCode.status === 400, `HTTP ${noCode.status}`);
 
-  const wrong = await call('/api/auth/enroll', { method: 'POST', body: JSON.stringify({ code: ENROLL_CODE + '-x' }) });
+  const wrong = await call('/api/auth/enroll', { method: 'POST', body: JSON.stringify({ code: 'رمز-خاطئ' }) });
   record(
     'تسجيل: رمز خاطئ يُرفض بلا اعتماد',
     wrong.status === 401 && !/pr_device=[^;]+/.test(wrong.headers.get('set-cookie') ?? ''),
     `HTTP ${wrong.status}`
   );
 
+  // أول جهاز: رمز الاسترجاع يعمل لأن الجدول فارغ.
   const good = await enroll(base);
-  const cookie = good.cookie;
+  let cookie = good.cookie;
   record(
-    'تسجيل: رمز صحيح يصدر كوكي جهاز HttpOnly + SameSite',
+    'تسجيل: رمز الاسترجاع يصدر كوكي جهاز HttpOnly + SameSite',
     good.status === 200 && /pr_device=/.test(cookie) && /HttpOnly/i.test(good.rawCookie) && /SameSite=Lax/i.test(good.rawCookie),
     good.rawCookie.replace(/pr_device=[^;]+/, 'pr_device=***')
   );
+  record('تسجيل: رمز الاسترجاع يعمل حين لا يوجد أي جهاز', good.body?.mode === 'recovery', `mode=${good.body?.mode}`);
   record('تسجيل: يرجع رمز جهاز يُستخدم كـBearer', typeof good.token === 'string' && good.token.length >= 40);
 
   const viaBearer = await call('/api/overview', { headers: { Authorization: `Bearer ${good.token}` } });
   record('حماية: ترويسة Bearer تعمل بلا كوكي', viaBearer.status === 200, `HTTP ${viaBearer.status}`);
 
-  const viaLink = await call('/api/auth/enroll', {
-    method: 'POST',
-    body: JSON.stringify({ code: `https://example.com/#enroll=${ENROLL_CODE}` })
-  });
-  record(
-    'تسجيل: يقبل رابط تسجيل كامل مكان الرمز',
-    viaLink.status === 200 && /pr_device=/.test(viaLink.headers.get('set-cookie') ?? ''),
-    `HTTP ${viaLink.status}`
-  );
+  // رمز الاسترجاع لا يصلح لإضافة جهاز ثانٍ ما دام هناك جهاز نشط.
+  const recoveryAgain = await call('/api/auth/enroll', { method: 'POST', body: JSON.stringify({ code: ENROLL_CODE }) });
+  record('تسجيل: رمز الاسترجاع مرفوض ما دام جهاز نشط موجودًا', recoveryAgain.status === 401, `HTTP ${recoveryAgain.status}`);
 
   const authed = (route, init = {}) => call(route, { ...init, headers: { Cookie: cookie, ...(init.headers ?? {}) } });
+
+  // دعوة لمرة واحدة: تُنشأ من جهاز مسجَّل فقط.
+  const anonInvite = await call('/api/auth/invites', { method: 'POST' });
+  record('دعوات: لا يمكن إنشاء دعوة بلا اعتماد', anonInvite.status === 401, `HTTP ${anonInvite.status}`);
+
+  const invite = await authed('/api/auth/invites', { method: 'POST', body: JSON.stringify({ label: 'جهاز ثانٍ' }) });
+  record(
+    'دعوات: الجهاز المسجَّل ينشئ رابطًا لمرة واحدة',
+    invite.status === 200 &&
+      typeof invite.body?.url === 'string' &&
+      invite.body.url.includes('#enroll=') &&
+      invite.body?.ttl_minutes === 60,
+    `HTTP ${invite.status}`
+  );
+
+  const viaInvite = await call('/api/auth/enroll', { method: 'POST', body: JSON.stringify({ code: invite.body?.code }) });
+  const secondCookie = (viaInvite.headers.get('set-cookie') ?? '').split(';')[0];
+  record(
+    'دعوات: الرابط يسجّل جهازًا جديدًا',
+    viaInvite.status === 200 && viaInvite.body?.mode === 'invite' && /pr_device=/.test(secondCookie),
+    `HTTP ${viaInvite.status} mode=${viaInvite.body?.mode}`
+  );
+
+  const reused = await call('/api/auth/enroll', { method: 'POST', body: JSON.stringify({ code: invite.body?.code }) });
+  record('دعوات: إعادة استخدام الرابط مرفوضة (مرة واحدة)', reused.status === 401, `HTTP ${reused.status}`);
+
+  const expired = await authed('/api/auth/invites', { method: 'POST', body: JSON.stringify({ label: 'منتهٍ' }) });
+  execLocal(`UPDATE enroll_invites SET expires_at = '2020-01-01T00:00:00.000Z' WHERE id = ${Number(expired.body?.id)}`);
+  const expiredUse = await call('/api/auth/enroll', { method: 'POST', body: JSON.stringify({ code: expired.body?.code }) });
+  record('دعوات: الرابط المنتهي مرفوض', expiredUse.status === 401, `HTTP ${expiredUse.status}`);
+
+  const inviteList = await authed('/api/auth/invites');
+  const listed = inviteList.body?.invites ?? [];
+  record(
+    'دعوات: القائمة تعرض الحالة بلا أي رمز',
+    inviteList.status === 200 &&
+      listed.some((row) => row.status === 'used') &&
+      listed.some((row) => row.status === 'expired') &&
+      listed.every((row) => !('code' in row) && !('code_hash' in row)),
+    listed.map((row) => row.status).join(',')
+  );
+
+  const revokeInvite = await authed('/api/auth/invites/revoke', { method: 'POST', body: JSON.stringify({ id: expired.body?.id }) });
+  record('دعوات: إلغاء دعوة يعمل', revokeInvite.status === 200, `HTTP ${revokeInvite.status}`);
 
   const devices = await authed('/api/auth/devices');
   const deviceList = devices.body?.devices ?? [];
   record(
     'أجهزة: القائمة تعرض الجهاز الحالي ولا تكشف أي تجزئة',
-    devices.status === 200 && deviceList.some((device) => device.current) && deviceList.every((device) => !('token_hash' in device)),
+    devices.status === 200 &&
+      deviceList.some((device) => device.current) &&
+      deviceList.every((device) => !('token_hash' in device)),
     `عدد=${deviceList.length}`
   );
 
-  const secondId = viaLink.body?.device_id;
-  const secondCookie = (viaLink.headers.get('set-cookie') ?? '').split(';')[0];
+  const secondId = viaInvite.body?.device_id;
   const revoke = await authed('/api/auth/devices/revoke', { method: 'POST', body: JSON.stringify({ id: secondId }) });
   const afterRevoke = await call('/api/overview', { headers: { Cookie: secondCookie } });
   record(
@@ -104,6 +145,16 @@ try {
 
   const badRevoke = await authed('/api/auth/devices/revoke', { method: 'POST', body: JSON.stringify({ id: 999999 }) });
   record('أجهزة: إلغاء جهاز غير موجود يرجع 404', badRevoke.status === 404, `HTTP ${badRevoke.status}`);
+
+  // الاسترجاع: بعد إلغاء كل الأجهزة يعمل رمز الاسترجاع من جديد.
+  execLocal('UPDATE devices SET revoked = 1');
+  const recoveryRestored = await call('/api/auth/enroll', { method: 'POST', body: JSON.stringify({ code: ENROLL_CODE }) });
+  record(
+    'استرجاع: بعد فقدان كل الأجهزة يعمل رمز الاسترجاع',
+    recoveryRestored.status === 200 && recoveryRestored.body?.mode === 'recovery',
+    `HTTP ${recoveryRestored.status}`
+  );
+  cookie = (recoveryRestored.headers.get('set-cookie') ?? '').split(';')[0];
 
   const overview = await authed('/api/overview');
   record('overview: يعمل باعتماد الجهاز', overview.status === 200 && typeof overview.body?.counts?.items === 'number', `HTTP ${overview.status}`);

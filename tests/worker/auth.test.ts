@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { extractEnrollCode } from '../../shared/enroll-code';
-import { sha256Hex, verifyEnrollCode, enrollmentConfigured } from '../../worker/lib/auth';
+import { sha256Hex, matchesRecoveryCode, enrollmentConfigured } from '../../worker/lib/auth';
 import type { Env } from '../../worker/env';
 
-const env = { ENROLL_CODE: 'enroll-secret-2026', ADMIN_PASSWORD: 'old-password-2026' } as Env;
+const env = { ENROLL_CODE: 'recovery-code-2026', ADMIN_PASSWORD: 'old-password-2026' } as Env;
 
 describe('extractEnrollCode', () => {
   it('يقبل رمزًا خامًا كما هو', () => {
@@ -36,31 +36,31 @@ describe('extractEnrollCode', () => {
   });
 });
 
-describe('verifyEnrollCode', () => {
-  it('يقبل رمز التسجيل الصحيح', async () => {
-    expect(await verifyEnrollCode(env, 'enroll-secret-2026')).toBe(true);
+describe('matchesRecoveryCode', () => {
+  it('يقبل رمز الاسترجاع الصحيح', async () => {
+    expect(await matchesRecoveryCode(env, 'recovery-code-2026')).toBe(true);
   });
 
-  it('يقبل كلمة المرور القديمة كرمز احتياطي حتى لا يُقفل المستخدم خارج تطبيقه', async () => {
-    expect(await verifyEnrollCode(env, 'old-password-2026')).toBe(true);
+  it('لا يقبل كلمة المرور القديمة: لم تعد طريقًا للتسجيل', async () => {
+    expect(await matchesRecoveryCode(env, 'old-password-2026')).toBe(false);
   });
 
   it('يرفض أي رمز آخر', async () => {
-    expect(await verifyEnrollCode(env, 'enroll-secret-2026 ')).toBe(false);
-    expect(await verifyEnrollCode(env, 'wrong')).toBe(false);
-    expect(await verifyEnrollCode(env, '')).toBe(false);
+    expect(await matchesRecoveryCode(env, 'recovery-code-2026 ')).toBe(false);
+    expect(await matchesRecoveryCode(env, 'wrong')).toBe(false);
+    expect(await matchesRecoveryCode(env, '')).toBe(false);
   });
 
-  it('يرفض كل شيء حين لا يوجد سرّ على الخادم', async () => {
-    expect(await verifyEnrollCode({} as Env, 'anything')).toBe(false);
+  it('يرفض كل شيء حين لا يوجد رمز استرجاع على الخادم', async () => {
+    expect(await matchesRecoveryCode({} as Env, 'anything')).toBe(false);
   });
 });
 
 describe('enrollmentConfigured', () => {
-  it('يتطلب ENROLL_CODE أو ADMIN_PASSWORD (أو وضع التطوير المحلي)', () => {
+  it('يتطلب ENROLL_CODE (أو وضع التطوير المحلي)، ولا يكفيه ADMIN_PASSWORD', () => {
     expect(enrollmentConfigured({} as Env)).toBe(false);
+    expect(enrollmentConfigured({ ADMIN_PASSWORD: 'x' } as Env)).toBe(false);
     expect(enrollmentConfigured({ ENROLL_CODE: 'x' } as Env)).toBe(true);
-    expect(enrollmentConfigured({ ADMIN_PASSWORD: 'x' } as Env)).toBe(true);
     expect(enrollmentConfigured({ DEV_NO_AUTH: '1' } as Env)).toBe(true);
   });
 });

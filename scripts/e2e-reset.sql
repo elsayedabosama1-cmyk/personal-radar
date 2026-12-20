@@ -11,3 +11,5 @@ UPDATE user_settings SET value = '15' WHERE key = 'trend.threshold_rising';
 UPDATE sources SET interval_minutes = 30 WHERE id = 1;
 DELETE FROM login_attempts;
 DELETE FROM sessions;
+DELETE FROM devices;
+DELETE FROM enroll_invites;

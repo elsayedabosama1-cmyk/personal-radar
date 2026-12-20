@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import puppeteer from 'puppeteer-core';
-import { chromePath, ENROLL_CODE, prepareDatabase, startServer } from './lib/harness.mjs';
+import { chromePath, ENROLL_CODE, prepareDatabase, resetDevices, startServer } from './lib/harness.mjs';
 
 const ROOT = path.resolve(new URL('.', import.meta.url).pathname, '..');
 const OUT = process.env.PR_ARTIFACTS_DIR ?? '/downloads/e2e';
@@ -216,24 +216,67 @@ try {
   const opened = await waitFor(() => Boolean(document.querySelector('.app-shell')), 12_000);
   record('تسجيل: رمز صحيح يفتح التطبيق بلا كلمة مرور', opened, opened ? '' : await text('.error-box'));
 
-  // رابط التسجيل الكامل (‎#enroll=…) في متصفح نظيف: يفتح التطبيق مباشرة ويُنظّف الرابط.
+  // رمز الاسترجاع لا يُستخدم لإضافة جهاز ثانٍ: بعد تسجيل الجهاز الأول يجب أن يُرفض.
+  const recoveryAgain = await page.evaluate(async (code) => {
+    const response = await fetch('/api/auth/enroll', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code })
+    });
+    return response.status;
+  }, ENROLL_CODE);
+  record('تسجيل: رمز الاسترجاع مرفوض بعد وجود جهاز مسجَّل', recoveryAgain === 401, `HTTP ${recoveryAgain}`);
+
+  // دعوة لمرة واحدة من داخل التطبيق، تُفتح في متصفح نظيف.
+  const invite = await page.evaluate(async () => {
+    const response = await fetch('/api/auth/invites', { method: 'POST' });
+    return response.ok ? response.json() : { error: response.status };
+  });
+  record(
+    'دعوات: إنشاء رابط جهاز جديد من جهاز مسجَّل',
+    typeof invite?.url === 'string' && invite.url.includes('#enroll='),
+    String(invite?.error ?? 'ok')
+  );
+
   const freshContext = browser.createBrowserContext
     ? await browser.createBrowserContext()
     : await browser.createIncognitoBrowserContext();
   const freshPage = await freshContext.newPage();
+  const freshOpens = async () => {
+    const started = Date.now();
+    while (Date.now() - started < 12_000) {
+      if (await freshPage.evaluate(() => Boolean(document.querySelector('.app-shell')))) return true;
+      await sleep(150);
+    }
+    return false;
+  };
   try {
-    await freshPage.goto(`${base}/#enroll=${encodeURIComponent(ENROLL_CODE)}`, { waitUntil: 'domcontentloaded' });
-    const linkOpened = await (async () => {
+    await freshPage.goto(invite.url, { waitUntil: 'domcontentloaded' });
+    const linkOpened = await freshOpens();
+    const cleanedUrl = freshPage.url();
+    record('دعوات: الرابط يفتح التطبيق على جهاز جديد', linkOpened);
+    record('تسجيل: الرمز يُنظَّف من شريط العنوان بعد التسجيل', !cleanedUrl.includes('enroll='), cleanedUrl.replace(base, ''));
+
+    const reuseContext = browser.createBrowserContext
+      ? await browser.createBrowserContext()
+      : await browser.createIncognitoBrowserContext();
+    const reusePage = await reuseContext.newPage();
+    try {
+      await reusePage.goto(invite.url, { waitUntil: 'domcontentloaded' });
       const started = Date.now();
-      while (Date.now() - started < 12_000) {
-        if (await freshPage.evaluate(() => Boolean(document.querySelector('.app-shell')))) return true;
+      let opened = false;
+      while (Date.now() - started < 6000) {
+        if (await reusePage.evaluate(() => Boolean(document.querySelector('.app-shell')))) {
+          opened = true;
+          break;
+        }
         await sleep(150);
       }
-      return false;
-    })();
-    const cleanedUrl = freshPage.url();
-    record('تسجيل: رابط التسجيل يفتح التطبيق على جهاز جديد', linkOpened);
-    record('تسجيل: الرمز يُنظَّف من شريط العنوان بعد التسجيل', !cleanedUrl.includes('enroll='), cleanedUrl.replace(base, ''));
+      const locked = await reusePage.evaluate(() => Boolean(document.querySelector('#enroll')));
+      record('دعوات: إعادة استخدام الرابط لا تسجّل جهازًا ثانيًا', !opened && locked);
+    } finally {
+      await reuseContext.close();
+    }
   } finally {
     await freshContext.close();
   }
@@ -322,6 +365,7 @@ try {
   await clickByText('.account-dropdown .dropdown-item', 'إخراج هذا الجهاز');
   const loggedOut = await waitFor(() => Boolean(document.querySelector('#enroll')), 8000);
   record('الحساب: إخراج الجهاز يُلغي اعتماده ويرجع لشاشة القفل', loggedOut);
+  resetDevices();
   await loginAs();
   record('تسجيل: التسجيل من جديد بعد إخراج الجهاز يعمل', await waitFor(() => Boolean(document.querySelector('.app-shell')), 8000));
 
@@ -545,6 +589,89 @@ try {
   const persisted = await page.evaluate((sel) => document.querySelector(sel)?.value, risingInput);
   record('إعدادات: القيمة محفوظة بعد إعادة التحميل', persisted === '17', `value=${persisted}`);
 
+  // ---------- الأجهزة والتسجيل ----------
+  const devicesShown = await page.evaluate(() =>
+    [...document.querySelectorAll('.card')].some((card) => (card.textContent ?? '').includes('الأجهزة والتسجيل'))
+  );
+  record('أجهزة: بطاقة الأجهزة والتسجيل ظاهرة في الإعدادات', devicesShown);
+
+  await clickByText('button', 'رابط جهاز جديد');
+  const inviteReady = await waitFor(() => Boolean(document.querySelector('#invite-link')), 8000);
+  const inviteValue = await page.evaluate(() => document.querySelector('#invite-link')?.value ?? '');
+  record(
+    'أجهزة: زر «رابط جهاز جديد» يُنشئ رابطًا ويظهره',
+    inviteReady && inviteValue.includes('#enroll='),
+    inviteValue ? 'رابط جاهز' : 'لا رابط'
+  );
+
+  const deviceCard = await page.evaluate(() =>
+    [...document.querySelectorAll('.card')]
+      .filter((card) => (card.textContent ?? '').includes('الأجهزة والتسجيل'))
+      .map((card) => card.textContent ?? '')
+      .join(' ')
+  );
+  record('أجهزة: القائمة تُظهر هذا الجهاز', deviceCard.includes('هذا الجهاز'));
+  record('أجهزة: الدعوة تظهر في قائمة روابط التسجيل', deviceCard.includes('صالح'));
+  const currentButton = await page.evaluate(() => {
+    const card = [...document.querySelectorAll('.card')].find((item) => (item.textContent ?? '').includes('الأجهزة والتسجيل'));
+    if (!card) return null;
+    const button = [...card.querySelectorAll('button')].find((item) => (item.textContent ?? '').trim() === 'هذا الجهاز');
+    return button ? button.disabled : null;
+  });
+  record('أجهزة: لا زر إلغاء للجهاز الحالي (يُخرج من قائمة الحساب)', currentButton === true);
+
+  // الجهاز الثاني يُسجَّل من الرابط الذي أنشأه الزر، ثم يُلغى من القائمة.
+  const secondContext = browser.createBrowserContext
+    ? await browser.createBrowserContext()
+    : await browser.createIncognitoBrowserContext();
+  try {
+    const secondPage = await secondContext.newPage();
+    await secondPage.goto(inviteValue, { waitUntil: 'domcontentloaded' });
+    const started = Date.now();
+    let secondOpened = false;
+    while (Date.now() - started < 12_000) {
+      if (await secondPage.evaluate(() => Boolean(document.querySelector('.app-shell')))) {
+        secondOpened = true;
+        break;
+      }
+      await sleep(150);
+    }
+    record('أجهزة: الرابط المُنشأ من الإعدادات يسجّل جهازًا ثانيًا', secondOpened);
+  } finally {
+    await secondContext.close();
+  }
+
+  await goto('/settings');
+  const rowsAfterSecond = await page.evaluate(() =>
+    [...document.querySelectorAll('.card')]
+      .filter((card) => (card.textContent ?? '').includes('الأجهزة والتسجيل'))
+      .map((card) => card.textContent ?? '')
+      .join(' ')
+  );
+  record('أجهزة: الجهاز الثاني يظهر في القائمة', (rowsAfterSecond.match(/أُضيف/g) ?? []).length >= 2, `${(rowsAfterSecond.match(/أُضيف/g) ?? []).length} أجهزة`);
+
+  const revokeClicked = await (async () => {
+    const handles = await page.$$('button');
+    for (const handle of handles) {
+      const content = await handle.evaluate((el) => (el.textContent ?? '').trim());
+      if (content === 'إلغاء الاعتماد') {
+        await handle.click();
+        return true;
+      }
+    }
+    return false;
+  })();
+  const revokedNotice = revokeClicked ? await waitFor(() => Boolean(document.querySelector('.notice')), 8000) : false;
+  record('أجهزة: إلغاء جهاز آخر يعرض نتيجة فعلية', revokeClicked && revokedNotice, revokedNotice ? '' : 'لا نتيجة');
+
+  const revokedRow = await page.evaluate(() =>
+    [...document.querySelectorAll('.card')]
+      .filter((card) => (card.textContent ?? '').includes('الأجهزة والتسجيل'))
+      .map((card) => card.textContent ?? '')
+      .join(' ')
+  );
+  record('أجهزة: الجهاز الملغى يظهر بحالته', revokedRow.includes('ملغى'));
+
   // ---------- التقارير ----------
   await goto('/reports');
   await clickByText('button', 'تقرير فوري');
@@ -630,6 +757,7 @@ try {
 
   // حذف الكوكي وحده لا يقفل الجهاز: رمز الجهاز في التخزين المحلي يبقى صالحًا (احتياطي للـWebView).
   await page.evaluate(() => window.localStorage.removeItem('pr_device_token'));
+  resetDevices();
   await loginAs();
   record('تسجيل: التسجيل من جديد يستعيد التطبيق', await waitFor(() => Boolean(document.querySelector('.app-shell')), 10_000));
 

@@ -8,7 +8,7 @@
 > | Worker | `personal-radar-api` | منشور ويعمل — `https://personal-radar-api.elsayedabosama1.workers.dev` |
 > | الواجهة | تُخدَم من نفس الـWorker (Workers Static Assets) | منشورة مع الـWorker |
 > | Cron Trigger | `*/30 * * * *` | مفعّل |
-> | السر المستخدم | `ENROLL_CODE` (+ `ADMIN_PASSWORD` كاحتياطي) | رمز تسجيل الأجهزة مضبوط كـCloudflare Secret. لا توجد كلمة مرور على شاشة الدخول: اعتماد كل جهاز عشوائي 256-بت ويُخزَّن مُهشّرًا (SHA-256) في جدول `devices`. التفاصيل في `docs/AUTH.md` |
+> | السر المستخدم | `ENROLL_CODE` | رمز الاسترجاع مضبوط كـCloudflare Secret، ويعمل فقط حين لا يوجد أي جهاز نشط. الأجهزة تُضاف بروابط دعوة لمرة واحدة (ساعة) تُنشأ من داخل التطبيق. اعتماد كل جهاز عشوائي 256-بت يُخزَّن مُهشّرًا في `devices`. التفاصيل في `docs/AUTH.md` |
 >
 > `/api/health` يرد: `database: connected` و`schema_ready: true` و`readiness: ready` بعد تطبيق الترحيلات السبعة وبذور نافذة الاحتفاظ. قبل ذلك يرجع HTTP 503 مع `readiness: migrations_required` حتى لا يُعرض التطبيق كجاهز بقاعدة بلا جداول.
 >
@@ -45,9 +45,7 @@ npx wrangler d1 execute personal-radar-db --remote \
 ## 3) الأسرار
 
 ```bash
-npx wrangler secret put ENROLL_CODE         # رمز تسجيل الأجهزة (٣٢ بايت عشوائية)
-# اختياري: رمز احتياطي بنفس الصلاحية حتى لا تُقفل خارج تطبيقك لو فقدت رابط التسجيل
-npx wrangler secret put ADMIN_PASSWORD
+npx wrangler secret put ENROLL_CODE         # رمز الاسترجاع (٣٢ بايت عشوائية)
 # اختياري (غير مطلوب للتشغيل):
 npx wrangler secret put YOUTUBE_API_KEY
 npx wrangler secret put TELEGRAM_BOT_TOKEN

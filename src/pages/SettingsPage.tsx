@@ -3,6 +3,7 @@ import { api, apiHealth, type HealthSnapshot } from '../lib/api';
 import { useApi } from '../lib/useApi';
 import { ErrorBox, Loading, Notice } from '../components/ui';
 import { SETTING_RULES, validateSettings } from '../../shared/settings-rules';
+import DevicesCard from '../components/DevicesCard';
 
 interface SettingsResponse {
   settings: { key: string; value: string; updated_at: string }[];
@@ -136,6 +137,8 @@ export default function SettingsPage() {
           </p>
         </div>
       </div>
+
+      <DevicesCard />
 
       <div className="card">
         <h2>قواعد التشغيل المطبَّقة</h2>

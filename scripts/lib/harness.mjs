@@ -33,6 +33,16 @@ export function prepareDatabase({ reset = true } = {}) {
   run('npx', ['wrangler', 'd1', 'execute', 'personal-radar-db', '--local', '--file', 'scripts/e2e-seed.sql']);
 }
 
+/** تنفيذ SQL مباشر على قاعدة الاختبار المحلية (لتهيئة حالات لا تُصنع من الواجهة). */
+export function execLocal(sql) {
+  return run('npx', ['wrangler', 'd1', 'execute', 'personal-radar-db', '--local', '--command', sql]);
+}
+
+/** يُفرغ الأجهزة والدعوات: يعيد حالة «لا جهاز مسجَّل» التي يعمل فيها رمز الاسترجاع. */
+export function resetDevices() {
+  return execLocal('DELETE FROM devices; DELETE FROM enroll_invites;');
+}
+
 async function waitForHealth(base, timeoutMs = 60_000) {
   const started = Date.now();
   while (Date.now() - started < timeoutMs) {

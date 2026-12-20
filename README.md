@@ -119,7 +119,7 @@ npm run build
 ```bash
 wrangler d1 create personal-radar-db          # ثم ضع database_id في wrangler.toml
 wrangler d1 migrations apply personal-radar-db --remote
-wrangler secret put ENROLL_CODE       # رمز تسجيل الأجهزة (انظر docs/AUTH.md)
+wrangler secret put ENROLL_CODE       # رمز الاسترجاع (انظر docs/AUTH.md)
 wrangler deploy                                # Worker + Cron
 wrangler pages deploy dist --project-name personal-radar
 ```
@@ -133,6 +133,7 @@ wrangler pages deploy dist --project-name personal-radar
 | `GET /api/health` | الحالة العامة (عام، بدون مصادقة) |
 | `POST /api/auth/enroll` / `logout` / `GET me` | تسجيل الجهاز وقفل التطبيق (انظر `docs/AUTH.md`) |
 | `GET /api/auth/devices` / `POST /api/auth/devices/revoke` | الأجهزة المسجَّلة وإلغاء اعتماد جهاز |
+| `POST /api/auth/invites` / `GET /api/auth/invites` / `POST /api/auth/invites/revoke` | روابط تسجيل لمرة واحدة (ساعة) لإضافة جهاز |
 | `GET /api/overview` | ملخص الرادار: عدادات، أهم القضايا، الصاعدة، التنبيهات، حالة المصادر |
 | `GET /api/topics` | قائمة القضايا (فلاتر: scope، category، state، q، hours، sort) |
 | `GET /api/topics/:id` | تفاصيل القضية: منشورات، لقطات مؤشر، ادعاءات، ناشرون |
