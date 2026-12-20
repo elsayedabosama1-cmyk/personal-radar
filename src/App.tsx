@@ -57,6 +57,15 @@ export default function App() {
     const timer = window.setInterval(tick, 60_000);
     return () => { cancelled = true; window.clearInterval(timer); };
   }, [auth.authenticated]);
+  const logout = async () => {
+    try {
+      await api('/api/auth/logout', { method: 'POST' });
+      setAuth({ loading: false, authenticated: false, configured: auth.configured, reason: null });
+      setMenuOpen(false);
+    } catch (err) {
+      window.alert(`تعذّر تسجيل الخروج: ${(err as Error).message}`);
+    }
+  };
   const enableNotifications = async () => {
     const result = await requestNotificationPermission();
     if (result === 'granted') setNotifyState('enabled');
@@ -91,7 +100,7 @@ export default function App() {
               : notifyState === 'unsupported' ? <span className="notification-status">الإشعارات غير مدعومة</span>
               : <button className="notification-button" onClick={enableNotifications}>♧ تفعيل إشعارات المتصفح</button>}
           </div>
-          <div className="profile"><div className="profile-avatar">PR</div><div><b>المستخدم الشخصي</b><small>حساب خاص</small></div><span className="profile-menu">•••</span></div>
+          <div className="profile"><div className="profile-avatar">PR</div><div><b>المستخدم الشخصي</b><small>حساب خاص</small></div><button className="profile-menu" type="button" onClick={logout} aria-label="تسجيل الخروج" title="تسجيل الخروج">خروج</button></div>
         </div>
       </aside>
       <main className="main">
