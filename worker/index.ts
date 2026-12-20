@@ -8,6 +8,7 @@ import { diagnostics } from './api/diagnostics';
 import { createLocation, deleteLocation, listLocations, patchLocation } from './api/locations';
 import { accountsMap, contentLab, createReport, getReport, getSettings, listAlerts, listClaims, listItems, listReports, patchAlert, patchSettings, runMaintenance } from './api/library';
 import { login, logout, me } from './api/auth';
+import { disableDevice, listDevices, pollAlerts, registerDevice } from './api/push';
 import { runIngestion } from './collectors/runner';
 import { cairoDateString, cairoHour } from './lib/time';
 import { generateReport } from './analysis/reports';
@@ -52,6 +53,10 @@ const ROUTES: Route[] = [
   { method: 'GET', pattern: /^\/api\/reports$/, handler: listReports },
   { method: 'POST', pattern: /^\/api\/reports$/, handler: createReport },
   { method: 'GET', pattern: /^\/api\/reports\/(?<id>\d+)$/, handler: getReport },
+  { method: 'POST', pattern: /^\/api\/push\/register$/, handler: registerDevice },
+  { method: 'GET', pattern: /^\/api\/push\/pending$/, handler: pollAlerts, public: true },
+  { method: 'GET', pattern: /^\/api\/push\/devices$/, handler: listDevices },
+  { method: 'POST', pattern: /^\/api\/push\/disable$/, handler: disableDevice },
   { method: 'GET', pattern: /^\/api\/settings$/, handler: getSettings },
   { method: 'PATCH', pattern: /^\/api\/settings$/, handler: patchSettings },
   { method: 'POST', pattern: /^\/api\/maintenance\/prune$/, handler: runMaintenance }

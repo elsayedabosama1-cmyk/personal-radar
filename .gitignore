@@ -11,3 +11,5 @@ coverage/
 .idea/
 *.log
 .wrangler/
+android/build/
+android/*.apk

@@ -2,68 +2,70 @@
 
 ## ما هو
 
-غلاف WebView رفيع يفتح واجهة الرادار المستضافة على الـWorker (`https://personal-radar-api.elsayedabosama1.workers.dev`). لا منطق أعمال داخل التطبيق: نفس الشاشات العشرة، نفس الـAPI، نفس قاعدة D1. أي تحديث للواجهة يظهر في التطبيق فورًا بدون إعادة بناء APK.
+غلاف WebView رفيع يفتح واجهة الرادار المستضافة على الـWorker (`https://personal-radar-api.elsayedabosama1.workers.dev`)، ومعه **إشعارات محلية** تعمل والتطبيق مقفول.
 
 | البند | القيمة |
 | --- | --- |
 | package | `com.elsayed.personalradar` |
-| versionName / versionCode | `1.0.0` / `1` |
+| versionName / versionCode | `1.1.0` / `2` |
 | minSdk / targetSdk | 24 (Android 7.0) / 34 |
 | الاسم الظاهر | PERSONAL RADAR |
-| التوقيع | v1 + v2 (`apksigner`)، شهادة SHA-256: `921747fad8d2272c9f1ed2e4ee9fd6edff98f90266873c8d8631350e9f823009` |
-| الملف | `personal-radar-1.0.0.apk` — SHA-256 `b3f51171a4aef225511a44545ffb516c2accc0cf69080d8d9db999f73b243b6a` |
+| التوقيع | v1 + v2 (`apksigner`) |
+| المفتاح | `android/keystore/personal-radar-release.jks` (كلمة المرور في `android/keystore/keystore.properties`) |
+| البناء | `android/build.sh` — بدون Gradle |
+
+## الإشعارات — كيف تعمل فعلًا
+
+**لا Google، ولا Firebase، ولا Telegram، ولا أي خدمة خارجية.** المسار كله بين الجهاز والـWorker:
+
+1. بعد تسجيل الدخول في الواجهة، يقرأ التطبيق كوكي الجلسة من الـWebView ويسجّل الجهاز مرة واحدة:
+   `POST /api/push/register` → يرجع `device_key` ويُخزَّن في SharedPreferences.
+2. جدولة دورية عبر `AlarmManager.setInexactRepeating` كل **١٥ دقيقة** (أقل مدة يسمح بها أندرويد لتنبيه متكرر غير دقيق).
+3. عند الاستيقاظ: `GET /api/push/pending?key=…&limit=3` يرجع التنبيهات الأحدث من آخر مؤشر للجهاز، ويُقدّم المؤشر على الخادم حتى لا يتكرر التنبيه.
+4. كل تنبيه يُعرض كإشعار محلي في قناة «تنبيهات الرادار» (أهمية عالية، اهتزاز). الضغط عليه يفتح ملف القضية مباشرة.
+5. بعد إعادة تشغيل الجهاز أو تحديث التطبيق، `BootReceiver` يعيد الجدولة.
+
+### الحدود التي يجب أن تُقال بصراحة
+
+- **أندرويد قد يؤجل التنبيه** في وضع توفير البطارية (Doze) أو عند تفعيل «تحسين البطارية» للتطبيق. في أسوأ الحالات قد يتأخر الإشعار ساعات، وقد لا يصل قبل أن يفتح المستخدم التطبيق. هذا قيد نظام، وليس عطلًا في التطبيق.
+- التنبيه يصل **بعد** أن ينشئ الـWorker التنبيه في جدول `alerts`، أي بعد دورة الجمع (٣٠ دقيقة) — فالتأخير الكلي = دورة الجمع + دورة الفحص.
+- إذا سُجّل الخروج من التطبيق، يفشل التسجيل الجديد لكن المفتاح القديم يبقى يعمل؛ لإيقافه: `POST /api/push/disable`.
+- لا توجد إشعارات فورية لحظية. هذه ليست FCM؛ هي استطلاع دوري بلا حساب ولا طرف ثالث.
 
 ## الخصائص
 
-- **RTL:** `android:supportsRtl="true"`، والاتجاه يتبع لغة الجهاز، والـWebView `LAYOUT_DIRECTION_LOCALE`.
+- **RTL:** `android:supportsRtl="true"`، واتجاه الـWebView يتبع لغة الجهاز.
 - **منع http:** `usesCleartextTraffic="false"`، و`MIXED_CONTENT_NEVER_ALLOW`، و`allowFileAccess=false`، و`allowContentAccess=false`.
-- **الجلسة:** كوكي `pr_session` (HttpOnly/SameSite/Secure) يعيش داخل WebView؛ الدخول مرة واحدة.
-- **التنقل:** زر الرجوع في الجهاز يتنقل في تاريخ الواجهة أولًا ثم يخرج.
-- **الروابط الخارجية:** أي رابط خارج نطاق التطبيق يفتح في المتصفح، والبريد/الهاتف عبر Intent.
-- **شاشة خطأ عربية** بزر «إعادة المحاولة» عند انقطاع الشبكة، مع توضيح أن التطبيق لا يخزّن بيانات محلية.
+- **الجلسة:** كوكي `pr_session` داخل WebView؛ الدخول مرة واحدة.
+- **التنقل:** زر الرجوع يتنقل في تاريخ الواجهة أولًا ثم يخرج.
+- **الروابط الخارجية:** تُفتح في المتصفح.
+- **شاشة خطأ عربية** بزر «إعادة المحاولة» عند انقطاع الشبكة.
+- **إذن الإشعارات:** يُطلب مرة واحدة على Android 13+ (`POST_NOTIFICATIONS`). لو رُفض، التطبيق يعمل لكن بلا إشعارات.
 
-## بناء الإصدار (بدون Gradle)
-
-يحتاج: JDK 17 (فيه `javac`)، Android SDK مع `platforms;android-34` و`build-tools;34.0.0`.
+## البناء
 
 ```bash
-SDK=/path/to/android-sdk
-BT=$SDK/build-tools/34.0.0
-PLATFORM=$SDK/platforms/android-34/android.jar
-
-# 1) الموارد + المانيفست
-$BT/aapt2 compile --dir res -o build/compiled/res.zip
-$BT/aapt2 link -o build/base.apk -I $PLATFORM --manifest AndroidManifest.xml \
-  -R build/compiled/res.zip --auto-add-overlay
-
-# 2) الكود (javac ثم d8)
-javac -encoding UTF-8 -source 8 -target 8 -classpath $PLATFORM -d build/classes \
-  java/com/elsayed/personalradar/MainActivity.java
-$BT/d8 --lib $PLATFORM --min-api 24 --output build/dex $(find build/classes -name '*.class')
-
-# 3) التجميع + المحاذاة + التوقيع
-cp build/base.apk build/app-unsigned.apk
-(cd build && zip -q -j app-unsigned.apk dex/classes.dex)
-$BT/zipalign -f -p 4 build/app-unsigned.apk build/app-aligned.apk
-$BT/apksigner sign --ks personal-radar-release.jks --ks-key-alias personal-radar \
-  --out personal-radar-1.0.0.apk build/app-aligned.apk
-$BT/apksigner verify --print-certs personal-radar-1.0.0.apk
+# يتطلب JDK 17 وAndroid SDK (platforms;android-34 وbuild-tools;34.0.0)
+export ANDROID_SDK=$HOME/android/sdk
+export JAVA_HOME=$HOME/android/jdk-17.0.21.1+2
+cd android && ./build.sh     # ينتج personal-radar-1.1.0.apk موقّعًا
 ```
+
+`build.sh` يشغّل: `aapt2 compile` → `aapt2 link --java` → `javac` → `d8` → `zipalign` → `apksigner`.
 
 ## التحقق الذي تم فعلًا
 
-- `aapt2 dump badging`: الحزمة والإصدار والاسم والأيقونة والصلاحيات صحيحة.
-- `apksigner verify`: التوقيع سليم (v1 + v2)، وبصمة الشهادة مطابقة لما هو مسجَّل أعلاه.
-- `classes.dex` موجود داخل الـAPK، والموارد والأيقونات في كل الكثافات.
-- **لم يُشغَّل على جهاز أو محاكي** (لا يوجد محاكي في بيئة البناء). أول تشغيل حقيقي على الهاتف هو الاختبار النهائي.
-
-## مفتاح التوقيع
-
-- المسار: `/home/sandbox/android/personal-radar-release.jks`، وكلمة المرور في `/home/sandbox/android/keystore-pass.txt` (صلاحيات 600).
-- **لا بد من الاحتفاظ به:** أي تحديث لاحق يجب أن يُوقَّع بنفس المفتاح، وإلا رفض أندرويد التثبيت فوق النسخة القديمة (يلزم إلغاء تثبيت).
+- `aapt2 dump badging`: الحزمة، الإصدار 1.1.0 (code 2)، الاسم، الأيقونة، والأذونات الأربعة.
+- `aapt2 dump xmltree`: النشاط + مستقبلا `PollReceiver` و`BootReceiver` كما هي في المانيفست.
+- `dexdump`: كل الأصناف موجودة (`Api`, `Notifications`, `PollReceiver`, `PollScheduler`, `BootReceiver`, `MainActivity`).
+- `apksigner verify`: التوقيع سليم (v1 + v2).
+- **مسار الإشعار مُتحقَّق على الخادم:** جهاز مسجَّل بمؤشر صفر استلم التنبيهات الحقيقية من `/api/push/pending` على الـWorker المنشور.
+- **لم يُشغَّل على جهاز أو محاكي** (لا يوجد محاكي في بيئة البناء). أول تشغيل حقيقي على الهاتف هو الاختبار النهائي، وأول إشعار حقيقي هو الدليل.
 
 ## رفع الإصدار
 
-1. زد `android:versionCode` و`android:versionName` في `AndroidManifest.xml`.
-2. أعد خطوات البناء أعلاه بنفس ملف المفتاح.
+1. زد `android:versionCode` و`android:versionName` في `android/app/AndroidManifest.xml`.
+2. `cd android && ./build.sh` بنفس المفتاح.
 3. وثّق SHA-256 الجديد هنا.
+
+> **تنبيه:** 1.0.0 وُقّع بمفتاح آخر غير موجود الآن. لو كانت النسخة 1.0.0 مثبَّتة على الهاتف، لازم تُلغى قبل تثبيت 1.1.0 (مرة واحدة فقط).

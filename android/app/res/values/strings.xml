@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">PERSONAL RADAR</string>
+    <string name="error_title">تعذّر الاتصال</string>
+    <string name="error_body">التطبيق يحتاج إنترنت لعرض الرادار. تأكد من الاتصال ثم أعد المحاولة.</string>
+    <string name="retry">إعادة المحاولة</string>
+    <string name="channel_name">تنبيهات الرادار</string>
+    <string name="channel_desc">إشعارات القضايا المهمة والارتفاعات المفاجئة</string>
+</resources>
