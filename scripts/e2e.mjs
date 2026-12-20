@@ -161,7 +161,11 @@ async function auditInteractive() {
       if (!reachable) {
         problems.push({ kind: 'blocked', label, blockedBy: top ? `${top.tagName}.${String(top.className).slice(0, 30)}` : 'none' });
       }
-      if (rect.height < 30) problems.push({ kind: 'small', label, height: Math.round(rect.height) });
+      // مربع الاختيار/الراديو صغير بطبيعته؛ هدف اللمس الفعلي هو الـlabel المحيط به.
+      const isToggle = el.tagName === 'INPUT' && ['checkbox', 'radio'].includes(el.getAttribute('type') ?? '');
+      const target = isToggle ? (el.closest('label') ?? el) : el;
+      const targetRect = target.getBoundingClientRect();
+      if (targetRect.height < 30) problems.push({ kind: 'small', label, height: Math.round(targetRect.height) });
     }
     window.scrollTo(0, 0);
     return { problems, audited, skippedDisabled, total: all.length };
