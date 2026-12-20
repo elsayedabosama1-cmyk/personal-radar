@@ -41,11 +41,11 @@ export type Collector = (source: SourceRow, env: Env) => Promise<CollectResult>;
 
 export const USER_AGENT = 'PersonalRadar/0.1 (+personal research reader)';
 
-export async function fetchText(url: string, init: RequestInit = {}, timeoutMs = 20000): Promise<Response> {
+export async function fetchText(url: string, init: RequestInit = {}, timeoutMs = 20000, attempt = 0): Promise<Response> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    return await fetch(url, {
+    const response = await fetch(url, {
       ...init,
       signal: controller.signal,
       headers: {
@@ -54,6 +54,12 @@ export async function fetchText(url: string, init: RequestInit = {}, timeoutMs =
         ...(init.headers as Record<string, string> | undefined)
       }
     });
+    // بعض المزودين (خصوصًا Google News) يردّ 503/429 مؤقتًا من شبكات مراكز البيانات.
+    if ((response.status === 503 || response.status === 429) && attempt < 1) {
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+      return fetchText(url, init, timeoutMs, attempt + 1);
+    }
+    return response;
   } finally {
     clearTimeout(timer);
   }
