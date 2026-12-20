@@ -9,6 +9,7 @@ import { spawnSync } from 'node:child_process';
 import { login, PASSWORD, prepareDatabase, startServer } from './lib/harness.mjs';
 
 const ROOT = path.resolve(new URL('.', import.meta.url).pathname, '..');
+const OUT = process.env.PR_ARTIFACTS_DIR ?? '/downloads/e2e';
 const checks = [];
 const record = (name, ok, detail = '') => {
   checks.push({ name, ok, detail });
@@ -237,7 +238,7 @@ try {
 
 const failures = checks.filter((check) => !check.ok);
 const report = { suite: 'integration', at: new Date().toISOString(), total: checks.length, failed: failures.length, checks };
-fs.mkdirSync('/downloads/e2e', { recursive: true });
-fs.writeFileSync('/downloads/e2e/integration-report.json', JSON.stringify(report, null, 2));
+fs.mkdirSync(OUT, { recursive: true });
+fs.writeFileSync(`${OUT}/integration-report.json`, JSON.stringify(report, null, 2));
 console.log(`\n${failures.length === 0 ? 'نجح' : 'فشل'}: ${checks.length} فحصًا، ${failures.length} إخفاق.`);
 process.exit(failures.length === 0 ? 0 : 1);

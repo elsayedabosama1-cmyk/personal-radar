@@ -12,7 +12,7 @@ import puppeteer from 'puppeteer-core';
 import { chromePath, login, PASSWORD, prepareDatabase, startServer } from './lib/harness.mjs';
 
 const ROOT = path.resolve(new URL('.', import.meta.url).pathname, '..');
-const OUT = '/downloads/e2e';
+const OUT = process.env.PR_ARTIFACTS_DIR ?? '/downloads/e2e';
 fs.mkdirSync(OUT, { recursive: true });
 
 const checks = [];
