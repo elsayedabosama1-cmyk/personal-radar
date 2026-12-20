@@ -10,7 +10,7 @@ BT="$SDK/build-tools/34.0.0"
 PLATFORM="$SDK/platforms/android-34/android.jar"
 JAVA_HOME="${JAVA_HOME:-$HOME/android/jdk-17.0.21.1+2}"
 PATH="$JAVA_HOME/bin:$PATH"
-VERSION="${APP_VERSION:-1.2.0}"
+VERSION="${APP_VERSION:-1.2.1}"
 OUT="build"
 APK_NAME="personal-radar-${VERSION}.apk"
 
@@ -31,7 +31,7 @@ fi
 
 rm -rf "$OUT"; mkdir -p "$OUT/compiled" "$OUT/classes" "$OUT/dex" "$OUT/gen"
 "$BT/aapt2" compile --dir app/res -o "$OUT/compiled/res.zip"
-"$BT/aapt2" link -o "$OUT/base.apk" -I "$PLATFORM" --manifest app/AndroidManifest.xml -R "$OUT/compiled/res.zip" --java "$OUT/gen" --auto-add-overlay
+"$BT/aapt2" link -o "$OUT/base.apk" -I "$PLATFORM" --manifest app/AndroidManifest.xml -R "$OUT/compiled/res.zip" --java "$OUT/gen" --auto-add-overlay --min-sdk-version 24 --target-sdk-version 34 --version-code 4 --version-name 1.2.1
 javac -encoding UTF-8 -source 8 -target 8 -nowarn -classpath "$PLATFORM" -d "$OUT/classes" $(find app/java "$OUT/gen" -name '*.java')
 "$BT/d8" --lib "$PLATFORM" --min-api 24 --output "$OUT/dex" $(find "$OUT/classes" -name '*.class')
 cp "$OUT/base.apk" "$OUT/app-unsigned.apk"
