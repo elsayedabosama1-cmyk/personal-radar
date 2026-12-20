@@ -7,6 +7,8 @@ interface PageConfig {
   minTitleLength?: number;
   maxItems?: number;
   excludePattern?: string;
+  /** تعبير نمطي للعنوان: يُبقي فقط العناوين المطابقة (مفيد لصفحات الوسم/الكلمة المفتاحية). */
+  titlePattern?: string;
 }
 
 function parseConfig(raw: string | null): PageConfig {
@@ -34,6 +36,14 @@ export function extractLinks(html: string, baseUrl: string, config: PageConfig):
   const maxItems = config.maxItems ?? 25;
   const pattern = config.linkPattern ?? '';
   const exclude = config.excludePattern ?? '';
+  let titleRe: RegExp | null = null;
+  if (config.titlePattern) {
+    try {
+      titleRe = new RegExp(config.titlePattern);
+    } catch {
+      titleRe = null;
+    }
+  }
   const results: { url: string; title: string }[] = [];
   const seen = new Set<string>();
 
@@ -47,6 +57,7 @@ export function extractLinks(html: string, baseUrl: string, config: PageConfig):
     if (pattern && !href.includes(pattern)) continue;
     if (exclude && href.includes(exclude)) continue;
     if (title.length < minTitle) continue;
+    if (titleRe && !titleRe.test(title)) continue;
 
     let absolute: string;
     try {

@@ -161,9 +161,11 @@ export async function runIngestion(env: Env, options: { sourceId?: number; force
       itemsNew += added;
       perSource.push({ key: source.key, status: 'ok', found: result.items.length, added });
 
+      // لا نعيد تفعيل مصدر موقوف يدويًا (مثل Google News المحجوب) تلقائيًا أبدًا.
       await env.DB.prepare(
         `UPDATE sources SET last_run_at = ?, last_success_at = ?, last_error = NULL, consecutive_failures = 0,
-          status = CASE WHEN access = 'public' THEN 'active' ELSE status END, updated_at = ? WHERE id = ?`
+          status = CASE WHEN status IN ('limited','needs_setup','paused') THEN status ELSE 'active' END,
+          updated_at = ? WHERE id = ?`
       )
         .bind(nowIso(), nowIso(), nowIso(), source.id)
         .run();

@@ -88,6 +88,16 @@ describe('extractLinks (صفحة عامة)', () => {
     const links = extractLinks(html, 'https://example.com/', { linkPattern: '/news/', excludePattern: 'other.example' });
     expect(links).toHaveLength(2);
   });
+
+  it('يحترم titlePattern لصفحات الوسم المحلية', () => {
+    const links = extractLinks(html, 'https://example.com/', {
+      linkPattern: '/news/',
+      titlePattern: 'المحلة',
+      maxItems: 10
+    });
+    expect(links).toHaveLength(2);
+    expect(links.every((l) => l.title.includes('المحلة'))).toBe(true);
+  });
 });
 
 describe('estimateDirection', () => {
