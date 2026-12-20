@@ -5,6 +5,8 @@ export interface Env {
   APP_NAME?: string;
   ENVIRONMENT?: string;
   ADMIN_PASSWORD?: string;
+  /** رمز تسجيل الأجهزة: يُصدر اعتماد جهاز طويل الأمد بدل شاشة الدخول. */
+  ENROLL_CODE?: string;
   DEV_NO_AUTH?: string;
   TELEGRAM_BOT_TOKEN?: string;
   TELEGRAM_CHAT_ID?: string;

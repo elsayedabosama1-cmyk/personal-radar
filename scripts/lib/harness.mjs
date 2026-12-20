@@ -8,6 +8,8 @@ import path from 'node:path';
 
 const ROOT = path.resolve(new URL('.', import.meta.url).pathname, '../..');
 export const PASSWORD = process.env.PR_TEST_PASSWORD ?? 'pr-e2e-test-2026';
+/** رمز تسجيل الأجهزة في الاختبارات — هو ما يُصدر اعتماد الجهاز بدل شاشة الدخول. */
+export const ENROLL_CODE = process.env.PR_TEST_ENROLL_CODE ?? 'pr-e2e-enroll-2026';
 
 function run(command, args, options = {}) {
   const result = spawnSync(command, args, { cwd: ROOT, encoding: 'utf8', ...options });
@@ -62,6 +64,8 @@ export async function startServer({ port = 8788 } = {}) {
       '--var',
       `ADMIN_PASSWORD:${PASSWORD}`,
       '--var',
+      `ENROLL_CODE:${ENROLL_CODE}`,
+      '--var',
       'DEV_NO_AUTH:0',
       '--var',
       'ENVIRONMENT:development'
@@ -98,12 +102,20 @@ export function chromePath() {
   return candidates.find((candidate) => candidate && fs.existsSync(candidate)) ?? null;
 }
 
-export async function login(base) {
-  const response = await fetch(`${base}/api/auth/login`, {
+/** يسجّل جهازًا اختباريًا ويُعيد الكوكي ورمز الجهاز (Bearer). */
+export async function enroll(base, { code = ENROLL_CODE, label = 'جهاز اختبار' } = {}) {
+  const response = await fetch(`${base}/api/auth/enroll`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ password: PASSWORD })
+    body: JSON.stringify({ code, label })
   });
-  const cookie = (response.headers.get('set-cookie') ?? '').split(';')[0];
-  return { status: response.status, cookie, response };
+  const rawCookie = response.headers.get('set-cookie') ?? '';
+  const cookie = rawCookie.split(';')[0];
+  let body = null;
+  try {
+    body = await response.json();
+  } catch {
+    body = null;
+  }
+  return { status: response.status, cookie, token: body?.token ?? null, body, rawCookie, response };
 }

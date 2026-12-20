@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { login, PASSWORD, prepareDatabase, startServer } from './lib/harness.mjs';
+import { ENROLL_CODE, enroll, prepareDatabase, startServer } from './lib/harness.mjs';
 
 const ROOT = path.resolve(new URL('.', import.meta.url).pathname, '..');
 const OUT = process.env.PR_ARTIFACTS_DIR ?? '/downloads/e2e';
@@ -41,25 +41,72 @@ try {
   record('health: قاعدة البيانات جاهزة', health.status === 200 && health.body?.readiness === 'ready', `${health.status} / ${health.body?.readiness}`);
 
   const anon = await call('/api/overview');
-  record('حماية: طلب بلا جلسة يرجع 401', anon.status === 401, `HTTP ${anon.status}`);
+  record('حماية: طلب بلا اعتماد يرجع 401', anon.status === 401, `HTTP ${anon.status}`);
 
-  const wrong = await call('/api/auth/login', { method: 'POST', body: JSON.stringify({ password: PASSWORD + '-x' }) });
-  const wrongCookie = wrong.headers.get('set-cookie') ?? '';
-  record('دخول: كلمة مرور خاطئة تُرفض بلا جلسة', wrong.status === 401 && !/Max-Age=[1-9]/.test(wrongCookie), `HTTP ${wrong.status}`);
-
-  const good = await login(base);
-  const cookie = good.cookie;
-  const setCookie = good.response.headers.get('set-cookie') ?? '';
+  const meAnon = await call('/api/auth/me');
   record(
-    'دخول: كوكي HttpOnly + SameSite',
-    good.status === 200 && /HttpOnly/i.test(setCookie) && /SameSite=Lax/i.test(setCookie),
-    setCookie.replace(/pr_session=[^;]+/, 'pr_session=***')
+    'قفل: /api/auth/me يقول غير مسجَّل لزائر بلا اعتماد',
+    meAnon.status === 200 && meAnon.body?.authenticated === false && meAnon.body?.configured === true,
+    JSON.stringify(meAnon.body)
+  );
+
+  const noCode = await call('/api/auth/enroll', { method: 'POST', body: JSON.stringify({}) });
+  record('تسجيل: طلب بلا رمز يرجع 400', noCode.status === 400, `HTTP ${noCode.status}`);
+
+  const wrong = await call('/api/auth/enroll', { method: 'POST', body: JSON.stringify({ code: ENROLL_CODE + '-x' }) });
+  record(
+    'تسجيل: رمز خاطئ يُرفض بلا اعتماد',
+    wrong.status === 401 && !/pr_device=[^;]+/.test(wrong.headers.get('set-cookie') ?? ''),
+    `HTTP ${wrong.status}`
+  );
+
+  const good = await enroll(base);
+  const cookie = good.cookie;
+  record(
+    'تسجيل: رمز صحيح يصدر كوكي جهاز HttpOnly + SameSite',
+    good.status === 200 && /pr_device=/.test(cookie) && /HttpOnly/i.test(good.rawCookie) && /SameSite=Lax/i.test(good.rawCookie),
+    good.rawCookie.replace(/pr_device=[^;]+/, 'pr_device=***')
+  );
+  record('تسجيل: يرجع رمز جهاز يُستخدم كـBearer', typeof good.token === 'string' && good.token.length >= 40);
+
+  const viaBearer = await call('/api/overview', { headers: { Authorization: `Bearer ${good.token}` } });
+  record('حماية: ترويسة Bearer تعمل بلا كوكي', viaBearer.status === 200, `HTTP ${viaBearer.status}`);
+
+  const viaLink = await call('/api/auth/enroll', {
+    method: 'POST',
+    body: JSON.stringify({ code: `https://example.com/#enroll=${ENROLL_CODE}` })
+  });
+  record(
+    'تسجيل: يقبل رابط تسجيل كامل مكان الرمز',
+    viaLink.status === 200 && /pr_device=/.test(viaLink.headers.get('set-cookie') ?? ''),
+    `HTTP ${viaLink.status}`
   );
 
   const authed = (route, init = {}) => call(route, { ...init, headers: { Cookie: cookie, ...(init.headers ?? {}) } });
 
+  const devices = await authed('/api/auth/devices');
+  const deviceList = devices.body?.devices ?? [];
+  record(
+    'أجهزة: القائمة تعرض الجهاز الحالي ولا تكشف أي تجزئة',
+    devices.status === 200 && deviceList.some((device) => device.current) && deviceList.every((device) => !('token_hash' in device)),
+    `عدد=${deviceList.length}`
+  );
+
+  const secondId = viaLink.body?.device_id;
+  const secondCookie = (viaLink.headers.get('set-cookie') ?? '').split(';')[0];
+  const revoke = await authed('/api/auth/devices/revoke', { method: 'POST', body: JSON.stringify({ id: secondId }) });
+  const afterRevoke = await call('/api/overview', { headers: { Cookie: secondCookie } });
+  record(
+    'أجهزة: إلغاء جهاز يقطع اعتماده فورًا',
+    revoke.status === 200 && afterRevoke.status === 401,
+    `revoke=${revoke.status} بعد=${afterRevoke.status}`
+  );
+
+  const badRevoke = await authed('/api/auth/devices/revoke', { method: 'POST', body: JSON.stringify({ id: 999999 }) });
+  record('أجهزة: إلغاء جهاز غير موجود يرجع 404', badRevoke.status === 404, `HTTP ${badRevoke.status}`);
+
   const overview = await authed('/api/overview');
-  record('overview: يعمل بالجلسة', overview.status === 200 && typeof overview.body?.counts?.items === 'number', `HTTP ${overview.status}`);
+  record('overview: يعمل باعتماد الجهاز', overview.status === 200 && typeof overview.body?.counts?.items === 'number', `HTTP ${overview.status}`);
 
   // ---------- القضايا ----------
   const mahalla = await authed('/api/topics?scope=mahalla&limit=50');

@@ -1,7 +1,30 @@
 const BASE = (import.meta.env.VITE_API_BASE as string | undefined) ?? '';
 
-/** يُطلق عند أي رد 401 حتى تعيد الواجهة التحقق من الجلسة وترجع لشاشة الدخول. */
+/** يُطلق عند أي رد 401 حتى تعيد الواجهة التحقق من اعتماد الجهاز وترجع لشاشة القفل. */
 export const UNAUTHORIZED_EVENT = 'pr:unauthorized';
+
+const DEVICE_TOKEN_KEY = 'pr_device_token';
+
+/**
+ * رمز الجهاز يُحفظ أيضًا في التخزين المحلي ويُرسل كترويسة، فيعمل التطبيق حتى لو
+ * منع المتصفح أو الـWebView كوكي الطرف الأول. الكوكي يبقى الأساس (HttpOnly).
+ */
+export function setDeviceToken(token: string | null): void {
+  try {
+    if (token) window.localStorage.setItem(DEVICE_TOKEN_KEY, token);
+    else window.localStorage.removeItem(DEVICE_TOKEN_KEY);
+  } catch {
+    /* التخزين قد يكون ممنوعًا (تصفح خاص) — الكوكي يكفي */
+  }
+}
+
+export function storedDeviceToken(): string | null {
+  try {
+    return window.localStorage.getItem(DEVICE_TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
 
 export class ApiError extends Error {
   status: number;
@@ -23,12 +46,17 @@ function parseBody(text: string): unknown {
 }
 
 export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const token = storedDeviceToken();
   let response: Response;
   try {
     response = await fetch(`${BASE}${path}`, {
       ...init,
       credentials: 'include',
-      headers: { 'Content-Type': 'application/json', ...(init.headers ?? {}) }
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(init.headers ?? {})
+      }
     });
   } catch {
     throw new ApiError('تعذّر الاتصال بالخادم. تحقق من الشبكة ثم أعد المحاولة.', 0, 'network');

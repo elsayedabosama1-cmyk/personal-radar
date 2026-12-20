@@ -3,7 +3,7 @@
  * فحص سلامة البيانات المعروضة: الروابط الأصلية، التوقيتات، ومنع تكرار المنشورات.
  *
  * الاستخدام:
- *   node scripts/data-integrity.mjs --base https://... --pass-file /path/pass [--sample 10]
+ *   node scripts/data-integrity.mjs --base https://... --pass-file /path/enroll-code [--sample 10]
  *
  * يفشل (exit 1) لو: رابط غير مطلق، أو تكرار بعد التوحيد، أو توقيت نشر في المستقبل، أو منشور بلا وقت رصد.
  */
@@ -18,7 +18,7 @@ const argOf = (name, fallback) => {
 const BASE = argOf('base', 'https://personal-radar-api.elsayedabosama1.workers.dev').replace(/\/$/, '');
 const PASS_FILE = argOf('pass-file', '/home/sandbox/.pr-app-pass');
 const SAMPLE = Number(argOf('sample', '10'));
-const password = fs.readFileSync(PASS_FILE, 'utf8').trim();
+const enrollCode = fs.readFileSync(PASS_FILE, 'utf8').trim();
 
 const checks = [];
 const record = (name, ok, detail) => {
@@ -41,13 +41,13 @@ const canonical = (raw) => {
   }
 };
 
-const login = await fetch(BASE + '/api/auth/login', {
+const enrollment = await fetch(BASE + '/api/auth/enroll', {
   method: 'POST',
   headers: { 'Content-Type': 'application/json' },
-  body: JSON.stringify({ password })
+  body: JSON.stringify({ code: enrollCode, label: 'فحص سلامة البيانات' })
 });
-const cookie = (login.headers.get('set-cookie') || '').split(';')[0];
-record('تسجيل الدخول للفحص', login.status === 200 && cookie.includes('pr_session'), `HTTP ${login.status}`);
+const cookie = (enrollment.headers.get('set-cookie') || '').split(';')[0];
+record('تسجيل الجهاز للفحص', enrollment.status === 200 && cookie.includes('pr_device'), `HTTP ${enrollment.status}`);
 
 const items = [];
 for (let page = 0; page < 5; page += 1) {

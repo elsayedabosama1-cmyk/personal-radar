@@ -89,7 +89,7 @@ personal-radar/
 
 ```bash
 npm install
-cp .dev.vars.example .dev.vars     # واضبط ADMIN_PASSWORD (أو DEV_NO_AUTH=1 محليًا)
+cp .dev.vars.example .dev.vars     # واضبط ENROLL_CODE (أو DEV_NO_AUTH=1 محليًا)
 npm run db:migrate:local           # يطبّق الترحيلات على D1 محلية
 npm run worker:dev                 # API على http://127.0.0.1:8787
 npm run dev                        # الواجهة على http://127.0.0.1:5173 (proxy إلى /api)
@@ -119,19 +119,20 @@ npm run build
 ```bash
 wrangler d1 create personal-radar-db          # ثم ضع database_id في wrangler.toml
 wrangler d1 migrations apply personal-radar-db --remote
-wrangler secret put ADMIN_PASSWORD
+wrangler secret put ENROLL_CODE       # رمز تسجيل الأجهزة (انظر docs/AUTH.md)
 wrangler deploy                                # Worker + Cron
 wrangler pages deploy dist --project-name personal-radar
 ```
 
-**حالة النشر الحالية:** Worker `personal-radar-api` منشور على `https://personal-radar-api.elsayedabosama1.workers.dev`، والواجهة تُخدَم من نفس النطاق. قاعدة D1 `personal-radar-db` طُبِّقت عليها الترحيلات السبعة (14 جدول تطبيق)، و`/api/health` يرد `schema_ready: true` و`readiness: ready`. تسجيل الدخول وجمع البيانات مُتحقَّق منهما فعليًا على النسخة المنشورة. Pages غير منشور ولا يلزم حاليًا.
+**حالة النشر الحالية:** Worker `personal-radar-api` منشور على `https://personal-radar-api.elsayedabosama1.workers.dev`، والواجهة تُخدَم من نفس النطاق. قاعدة D1 `personal-radar-db` طُبِّقت عليها الترحيلات السبعة (14 جدول تطبيق)، و`/api/health` يرد `schema_ready: true` و`readiness: ready`. قفل التطبيق على الأجهزة غير المسجَّلة، وتسجيل الجهاز، وجمع البيانات: كلها مُتحقَّق منها فعليًا على النسخة المنشورة. Pages غير منشور ولا يلزم حاليًا.
 
 ## واجهات API
 
 | المسار | الوصف |
 | --- | --- |
 | `GET /api/health` | الحالة العامة (عام، بدون مصادقة) |
-| `POST /api/auth/login` / `logout` / `GET me` | إدارة الجلسة |
+| `POST /api/auth/enroll` / `logout` / `GET me` | تسجيل الجهاز وقفل التطبيق (انظر `docs/AUTH.md`) |
+| `GET /api/auth/devices` / `POST /api/auth/devices/revoke` | الأجهزة المسجَّلة وإلغاء اعتماد جهاز |
 | `GET /api/overview` | ملخص الرادار: عدادات، أهم القضايا، الصاعدة، التنبيهات، حالة المصادر |
 | `GET /api/topics` | قائمة القضايا (فلاتر: scope، category، state، q، hours، sort) |
 | `GET /api/topics/:id` | تفاصيل القضية: منشورات، لقطات مؤشر، ادعاءات، ناشرون |

@@ -1,6 +1,8 @@
 # انسخ الملف إلى .dev.vars للتطوير المحلي فقط (مستثنى من git).
 # في الإنتاج: wrangler secret put <NAME>
 
+ENROLL_CODE=change-me-enroll-code
+# اختياري: رمز احتياطي بنفس الصلاحية
 ADMIN_PASSWORD=change-me-strong-password
 DEV_NO_AUTH=1
 

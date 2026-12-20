@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 /**
- * اختبار تلقائي لمسارات الثقة الأساسية: تسجيل الدخول، انتهاء/إبطال الجلسة، التنقل، والرجوع للخلف.
+ * اختبار تلقائي لمسارات الثقة الأساسية: قفل الجهاز وتسجيله، انتهاء/إبطال الاعتماد، التنقل، والرجوع للخلف.
  *
  * الاستخدام:
- *   node scripts/ui-flows.mjs --base https://... --pass-file /path/pass
+ *   node scripts/ui-flows.mjs --base https://... --pass-file /path/enroll-code
  *
  * يفشل (exit 1) عند أي إخفاق، ويطبع سببًا واضحًا لكل بند.
  */
@@ -19,7 +19,7 @@ const argOf = (name, fallback) => {
 const BASE = argOf('base', 'https://personal-radar-api.elsayedabosama1.workers.dev').replace(/\/$/, '');
 const PASS_FILE = argOf('pass-file', '/home/sandbox/.pr-app-pass');
 const CHROME = argOf('chrome', '/usr/bin/google-chrome');
-const password = fs.readFileSync(PASS_FILE, 'utf8').trim();
+const enrollCode = fs.readFileSync(PASS_FILE, 'utf8').trim();
 
 const checks = [];
 const record = (name, ok, detail) => {
@@ -45,49 +45,49 @@ const browser = await puppeteer.launch({
 });
 
 try {
-  // 1) رفض كلمة مرور خاطئة على مستوى الـAPI
-  const wrong = await api('/api/auth/login', {
+  // 1) رفض رمز تسجيل خاطئ على مستوى الـAPI
+  const wrong = await api('/api/auth/enroll', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ password: password + '-wrong' })
+    body: JSON.stringify({ code: enrollCode + '-wrong' })
   });
-  record('API: كلمة مرور خاطئة تُرفض بـ401', wrong.status === 401, `HTTP ${wrong.status} / ${wrong.body?.code ?? ''}`);
+  record('API: رمز تسجيل خاطئ يُرفض بـ401', wrong.status === 401, `HTTP ${wrong.status} / ${wrong.body?.code ?? ''}`);
   const wrongCookie = wrong.headers.get('set-cookie') || '';
-  record('API: لا تُمنح جلسة عند الرفض', !/Max-Age=[1-9]/.test(wrongCookie), wrongCookie ? 'كوكي غير متوقعة' : 'بلا كوكي');
+  record('API: لا يُمنح اعتماد عند الرفض', !/Max-Age=[1-9]/.test(wrongCookie), wrongCookie ? 'كوكي غير متوقعة' : 'بلا كوكي');
 
   // 2) واجهة الدخول: رسالة خطأ ظاهرة وبقاء المستخدم على شاشة الدخول
   const page = await browser.newPage();
   await page.setViewport({ width: 390, height: 844 });
   await page.goto(BASE, { waitUntil: 'domcontentloaded' });
   await new Promise((r) => setTimeout(r, 1000));
-  const loginVisible = await page.evaluate(() => !!document.querySelector('input[type=password]'));
-  record('UI: شاشة الدخول تظهر لزائر بلا جلسة', loginVisible);
+  const lockedVisible = await page.evaluate(() => !!document.querySelector('#enroll'));
+  record('UI: شاشة القفل تظهر لجهاز غير مسجَّل', lockedVisible);
 
-  if (loginVisible) {
-    await page.type('input[type=password]', password + '-wrong');
+  if (lockedVisible) {
+    await page.type('#enroll', enrollCode + '-wrong');
     await page.keyboard.press('Enter');
     await new Promise((r) => setTimeout(r, 1500));
     const afterWrong = await page.evaluate(() => ({
       error: document.querySelector('.error-box')?.textContent?.trim() ?? '',
-      stillLogin: !!document.querySelector('input[type=password]')
+      stillLocked: !!document.querySelector('#enroll')
     }));
-    record('UI: كلمة خاطئة تُظهر رسالة خطأ ولا تفتح التطبيق', afterWrong.stillLogin && afterWrong.error.length > 0, afterWrong.error.slice(0, 60));
+    record('UI: رمز خاطئ يُظهر رسالة خطأ ولا يفتح التطبيق', afterWrong.stillLocked && afterWrong.error.length > 0, afterWrong.error.slice(0, 60));
   }
 
   // 3) الدخول الصحيح: كوكي HttpOnly + الوصول للتطبيق
-  const good = await api('/api/auth/login', {
+  const good = await api('/api/auth/enroll', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ password })
+    body: JSON.stringify({ code: enrollCode, label: 'فحص آلي' })
   });
   const setCookie = good.headers.get('set-cookie') || '';
-  record('API: الدخول الصحيح ينجح', good.status === 200, `HTTP ${good.status}`);
+  record('API: التسجيل بالرمز الصحيح ينجح', good.status === 200, `HTTP ${good.status}`);
   record(
-    'API: كوكي الجلسة HttpOnly وSameSite وSecure',
+    'API: كوكي الجهاز HttpOnly وSameSite وSecure',
     /HttpOnly/i.test(setCookie) && /SameSite=Lax/i.test(setCookie) && /Secure/i.test(setCookie),
-    setCookie.replace(/pr_session=[^;]+/, 'pr_session=***')
+    setCookie.replace(/pr_device=[^;]+/, 'pr_device=***')
   );
-  record('API: الجلسة لها مدة انتهاء محددة', /Max-Age=\d+/.test(setCookie), (setCookie.match(/Max-Age=\d+/) || [''])[0]);
+  record('API: اعتماد الجهاز له مدة طويلة محددة', /Max-Age=(3\d{7})/.test(setCookie), (setCookie.match(/Max-Age=\d+/) || [''])[0]);
 
   const cookiePair = setCookie.split(';')[0];
 
@@ -101,13 +101,13 @@ try {
   // 5) الدخول من الواجهة والتنقل عبر القائمة
   await page.goto(BASE, { waitUntil: 'domcontentloaded' });
   await new Promise((r) => setTimeout(r, 1000));
-  if (await page.evaluate(() => !!document.querySelector('input[type=password]'))) {
-    await page.type('input[type=password]', password);
+  if (await page.evaluate(() => !!document.querySelector('#enroll'))) {
+    await page.type('#enroll', enrollCode);
     await page.keyboard.press('Enter');
     await new Promise((r) => setTimeout(r, 2500));
   }
-  const loggedIn = await page.evaluate(() => !document.querySelector('input[type=password]'));
-  record('UI: الدخول الصحيح يفتح التطبيق', loggedIn);
+  const opened = await page.evaluate(() => !document.querySelector('#enroll'));
+  record('UI: التسجيل الصحيح يفتح التطبيق', opened);
 
   await page.setViewport({ width: 1280, height: 900 });
   const navItems = await page.evaluate(() =>
@@ -165,21 +165,21 @@ try {
   // 8) جلسة تالفة/منتهية في المتصفح: الواجهة ترجع لشاشة الدخول
   const cookies = await page.cookies();
   for (const cookie of cookies) {
-    if (/session/i.test(cookie.name)) {
+    if (/pr_(session|device)/i.test(cookie.name)) {
       await page.deleteCookie({ name: cookie.name, domain: cookie.domain, path: cookie.path });
     }
   }
-  await page.setCookie({ name: 'pr_session', value: 'invalid-token-for-test', domain: new URL(BASE).hostname, path: '/' });
+  await page.setCookie({ name: 'pr_device', value: 'invalid-token-for-test', domain: new URL(BASE).hostname, path: '/' });
   await page.goto(BASE + '/sources', { waitUntil: 'domcontentloaded' });
   await new Promise((r) => setTimeout(r, 1500));
   const afterBadCookie = await page.evaluate(() => ({
-    login: !!document.querySelector('input[type=password]'),
+    locked: !!document.querySelector('#enroll'),
     path: location.pathname
   }));
-  record('UI: جلسة غير صالحة تُعيد المستخدم لشاشة الدخول', afterBadCookie.login, `المسار: ${afterBadCookie.path}`);
+  record('UI: اعتماد غير صالح يُعيد المستخدم لشاشة القفل', afterBadCookie.locked, `المسار: ${afterBadCookie.path}`);
 
-  const badApi = await api('/api/topics', { headers: { Cookie: 'pr_session=invalid-token-for-test' } });
-  record('API: رمز جلسة غير صالح يُرفض', badApi.status === 401, `HTTP ${badApi.status}`);
+  const badApi = await api('/api/topics', { headers: { Cookie: 'pr_device=invalid-token-for-test' } });
+  record('API: رمز جهاز غير صالح يُرفض', badApi.status === 401, `HTTP ${badApi.status}`);
 
   fs.writeFileSync('/tmp/ui-flows-report.json', JSON.stringify({ base: BASE, at: new Date().toISOString(), checks }, null, 2));
 } finally {
