@@ -4,7 +4,7 @@
 
 ```bash
 npm run typecheck    # tsc للواجهة + Worker
-npm test             # Vitest (40 اختبارًا في 5 ملفات)
+npm test             # Vitest (57 اختبارًا في 6 ملفات)
 npm run build        # بناء الإنتاج + PWA
 npm run db:migrate:local
 npm run worker:dev
@@ -19,6 +19,7 @@ npm run worker:dev
 | `cluster-trend.test.ts` | مرساة التجميع (لا دمج بتشابه نصي فقط)، حد التشابه، حساب المؤشر والتسارع والحالة، قراءة الحدود من الإعدادات (7 اختبارات) |
 | `collectors-analysis.test.ts` | تحليل RSS وAtom، استخراج روابط الصفحة العامة، خلاصة YouTube، تقدير اتجاه النقاش، استخراج الادعاءات (10 اختبارات) |
 | `retention.test.ts` | نافذة الاحتفاظ: قراءة الإعدادات، القيم الشاذة، الحد الأقصى، وحساب حد الحذف (4 اختبارات) |
+| `ssrf.test.ts` | حماية SSRF: localhost، نطاقات IPv4/IPv6 الخاصة، عنوان metadata، بروتوكول غير http، نطاق يُحلّ إلى IP خاص، بيانات دخول في العنوان، تحويلة إلى IP خاص، تجاوز حد التحويلات، تجاوز حجم الاستجابة، ونطاق عام شغال (16 اختبارًا) |
 
 ## اختبار تكامل يدوي موثّق (تم فعليًا)
 
@@ -58,7 +59,7 @@ alertsCreated: 4
 
 ```
 npx tsc -p tsconfig.app.json --noEmit && npx tsc -p tsconfig.worker.json --noEmit   → OK
-npx vitest run    → 5 ملفات ناجحة، 40 اختبارًا ناجحًا، 0 فاشل
+npx vitest run    → 6 ملفات ناجحة، 57 اختبارًا ناجحًا، 0 فاشل
 npx vite build    → ✓ built in 192ms — precache 15 ملفًا (336 KiB) + sw.js
 ```
 

@@ -2,6 +2,7 @@ import type { Ctx } from '../env';
 import { fail, json, readJson } from '../lib/http';
 import { nowIso } from '../lib/time';
 import { runIngestion } from '../collectors/runner';
+import { BlockedUrlError, assertSafeUrl } from '../lib/ssrf';
 
 export async function listSources(ctx: Ctx): Promise<Response> {
   const rows = await ctx.env.DB.prepare(
@@ -43,6 +44,14 @@ export async function createSource(ctx: Ctx): Promise<Response> {
   if (!body?.key || !body.name || !body.url || !body.platform) return fail('key وname وurl وplatform مطلوبة', 400);
   if (!PLATFORMS.includes(body.platform)) return fail('منصة غير مدعومة', 400);
 
+  try {
+    await assertSafeUrl(body.url);
+    if (body.homepage) await assertSafeUrl(body.homepage);
+  } catch (error) {
+    if (error instanceof BlockedUrlError) return fail(`عنوان مرفوض: ${error.message}`, 400);
+    return fail('تعذّر التحقق من العنوان', 400);
+  }
+
   const supported = ['rss', 'website', 'youtube', 'telegram'].includes(body.platform);
   const access = body.access ?? (supported ? 'public' : 'requires_approval');
   const status = supported ? 'active' : 'needs_setup';
@@ -79,6 +88,16 @@ export async function patchSource(ctx: Ctx): Promise<Response> {
   const id = Number(ctx.params.id);
   const body = await readJson<SourceInput & { status?: string }>(ctx.req);
   if (!body) return fail('جسم الطلب غير صالح', 400);
+
+  if (typeof body.url === 'string' || typeof body.homepage === 'string') {
+    try {
+      if (typeof body.url === 'string') await assertSafeUrl(body.url);
+      if (typeof body.homepage === 'string') await assertSafeUrl(body.homepage);
+    } catch (error) {
+      if (error instanceof BlockedUrlError) return fail(`عنوان مرفوض: ${error.message}`, 400);
+      return fail('تعذّر التحقق من العنوان', 400);
+    }
+  }
 
   const sets: string[] = [];
   const binds: unknown[] = [];

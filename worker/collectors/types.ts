@@ -1,4 +1,5 @@
 import type { Env } from '../env';
+import { safeFetchText } from '../lib/ssrf';
 
 export interface SourceRow {
   id: number;
@@ -41,27 +42,9 @@ export type Collector = (source: SourceRow, env: Env) => Promise<CollectResult>;
 
 export const USER_AGENT = 'PersonalRadar/0.1 (+personal research reader)';
 
-export async function fetchText(url: string, init: RequestInit = {}, timeoutMs = 20000, attempt = 0): Promise<Response> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const response = await fetch(url, {
-      ...init,
-      signal: controller.signal,
-      headers: {
-        'User-Agent': USER_AGENT,
-        Accept: '*/*',
-        ...(init.headers as Record<string, string> | undefined)
-      }
-    });
-    // بعض المزودين (خصوصًا Google News) يردّ 503/429 مؤقتًا من شبكات مراكز البيانات.
-    if ((response.status === 503 || response.status === 429) && attempt < 2) {
-      const waitMs = attempt === 0 ? 3000 : 8000;
-      await new Promise((resolve) => setTimeout(resolve, waitMs));
-      return fetchText(url, init, timeoutMs, attempt + 1);
-    }
-    return response;
-  } finally {
-    clearTimeout(timer);
-  }
+export async function fetchText(url: string, init: RequestInit = {}, timeoutMs = 20000): Promise<Response> {
+  // كل جلب يمر عبر حماية SSRF: تحقق من الوجهة بعد الـDNS، وتحويلات محدودة، وحد للحجم.
+  const result = await safeFetchText(url, { init, timeoutMs });
+  const bodyless = result.status === 204 || result.status === 304 || result.status < 200;
+  return new Response(bodyless ? null : result.text, { status: result.status, headers: result.headers });
 }
