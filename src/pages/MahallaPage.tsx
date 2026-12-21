@@ -20,10 +20,20 @@ type TabKey = (typeof TABS)[number]['key'];
 
 const HIDDEN_FROM_PULSE = new Set(['sports', 'ad']);
 
+const SORT_OPTIONS = [
+  { key: 'recent', label: 'الأحدث أولًا' },
+  { key: 'score', label: 'الأقوى ترند' },
+  { key: 'items', label: 'الأكثر منشورات' }
+] as const;
+
+type SortKey = (typeof SORT_OPTIONS)[number]['key'];
+
 export default function MahallaPage() {
   const [tab, setTab] = useState<TabKey>('pulse');
   const [category, setCategory] = useState('');
-  const path = '/api/topics?scope=mahalla&limit=100';
+  // الافتراضي الأحدث أولًا: خبر طازة أهم من قضية قديمة درجتها عالية.
+  const [sort, setSort] = useState<SortKey>('recent');
+  const path = `/api/topics?scope=mahalla&limit=100&sort=${sort}`;
   const { data, loading, error, reload } = useApi<TopicsResponse>(path);
 
   const all = data?.topics ?? [];
@@ -72,6 +82,13 @@ export default function MahallaPage() {
             </button>
           ))}
         </div>
+        <select value={sort} onChange={(e) => setSort(e.target.value as SortKey)} aria-label="ترتيب القضايا">
+          {SORT_OPTIONS.map((item) => (
+            <option key={item.key} value={item.key}>
+              {item.label}
+            </option>
+          ))}
+        </select>
         <select value={category} onChange={(e) => setCategory(e.target.value)} aria-label="تصفية بالتصنيف">
           <option value="">كل التصنيفات</option>
           {Object.entries(CATEGORY_LABELS).map(([key, label]) => (
