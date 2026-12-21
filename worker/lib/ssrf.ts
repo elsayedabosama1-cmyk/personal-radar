@@ -225,6 +225,22 @@ export const resolveHostIps: Resolver = async (host) => {
   return ips;
 };
 
+/** تغذية كاش DNS من تخزين دائم بين الدورات: كل نطاق متحقَّق منه مرة كل ٢٤ ساعة بدل كل دورة. */
+export function primeDnsCache(entries: { host: string; ips: string[]; at: number }[]): void {
+  for (const entry of entries) {
+    if (!entry?.host || !Array.isArray(entry.ips) || entry.ips.length === 0) continue;
+    dnsCache.set(entry.host, { ips: entry.ips, at: Number(entry.at) || 0 });
+  }
+}
+
+/** لقطات الكاش الصالحة، لتخزينها بعد الدورة. */
+export function snapshotDnsCache(): { host: string; ips: string[]; at: number }[] {
+  const now = Date.now();
+  return [...dnsCache.entries()]
+    .filter(([, value]) => now - value.at < DNS_CACHE_TTL_MS)
+    .map(([host, value]) => ({ host, ips: value.ips, at: value.at }));
+}
+
 export interface SafeUrlOptions {
   resolve?: Resolver;
 }

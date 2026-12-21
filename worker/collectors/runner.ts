@@ -15,6 +15,7 @@ import { pruneOldData, cutoffIso } from '../analysis/retention';
 import { isBlockedUrl, loadBlockedDomains } from '../lib/blocklist';
 import { instrumentEnv, metricsEnabled, metricsLogLine, setPhase, startMetrics } from '../lib/db-metrics';
 import { currentCycleWrites, readWriteBudget, recordWriteUsage } from '../lib/write-budget';
+import { loadDnsCache, saveDnsCache } from '../lib/dns-store';
 
 export interface IngestSummary {
   startedAt: string;
@@ -128,6 +129,7 @@ export async function runIngestion(envInput: Env, options: { sourceId?: number; 
   const env = instrumentEnv(envInput);
   startMetrics();
   setPhase('settings');
+  await loadDnsCache(env);
   const budget = await readWriteBudget(env);
   const lean = budget.lean;
   if (lean) {
@@ -146,7 +148,9 @@ export async function runIngestion(envInput: Env, options: { sourceId?: number; 
 
   const sourcesQuery = options.sourceId
     ? env.DB.prepare('SELECT * FROM sources WHERE id = ?').bind(options.sourceId)
-    : env.DB.prepare('SELECT * FROM sources WHERE enabled = 1 ORDER BY COALESCE(last_run_at, \'1970-01-01\') ASC, id ASC LIMIT ?').bind(maxSources);
+    // نقرأ ضعف العدد المطلوب لأن المصادر اللي مش مستحقة (لسه ما فاتش وقتها) بتتخطى
+    // بعد الاختيار، فتوسيع القائمة يخلّي كل دورة تشغّل العدد المستحق فعلًا.
+    : env.DB.prepare('SELECT * FROM sources WHERE enabled = 1 ORDER BY COALESCE(last_run_at, \'1970-01-01\') ASC, id ASC LIMIT ?').bind(maxSources * 2);
 
   const allSources = (await sourcesQuery.all<SourceRow>()).results ?? [];
   // Google News يحجم الطلبات المتتابعة من شبكات مراكز البيانات (503)، لذلك
@@ -300,6 +304,7 @@ export async function runIngestion(envInput: Env, options: { sourceId?: number; 
   }
 
   setPhase('budget');
+  await saveDnsCache(env);
   const cycleWrites = currentCycleWrites();
   const dayTotal = await recordWriteUsage(envInput, cycleWrites - collectionWrites);
   if (metricsEnabled(env)) console.log(metricsLogLine());
