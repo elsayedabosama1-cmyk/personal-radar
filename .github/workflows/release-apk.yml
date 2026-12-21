@@ -1,0 +1,76 @@
+name: release-apk
+
+# بينشر APK موقّع على إصدار، بعد ما CI على main ينجح.
+# الـCI الحالي بيبني الـAPK الموقّع ويرفعه كـartifact بس (وحصة الـartifacts ممكن تكون ممتلئة)،
+# فمفيش ملف يقدر المستخدم ينزّله. الـworkflow ده بيغطي النقص ده من غير ما نلمس ci.yml.
+
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: personal-radar-release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install SDK packages
+        run: |
+          SDKMGR=$(ls -d "$ANDROID_SDK_ROOT"/cmdline-tools/*/bin/sdkmanager | head -1)
+          yes | "$SDKMGR" --licenses > /dev/null 2>&1 || true
+          "$SDKMGR" "platforms;android-34" "build-tools;34.0.0"
+
+      - name: Build the signed APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          APP_VERSION: 1.2.1
+        run: ANDROID_SDK="${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}" bash android/build.sh
+
+      - name: The APK must exist and be signed
+        run: |
+          APK=$(ls android/personal-radar-*.apk | head -1)
+          if [ -z "$APK" ]; then echo "::error::no APK was produced"; exit 1; fi
+          SDK="${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}"
+          APKSIGNER=$(ls "$SDK"/build-tools/*/apksigner | sort -V | tail -1)
+          "$APKSIGNER" verify --print-certs "$APK" | tee "$RUNNER_TEMP/certs.txt"
+          if grep -q 'CN=Android Debug' "$RUNNER_TEMP/certs.txt"; then echo "::error::APK is debug-signed"; exit 1; fi
+          echo "APK_SHA256=$(sha256sum "$APK" | cut -d' ' -f1)" >> "$GITHUB_ENV"
+
+      - name: Publish the APK to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          APK=$(ls android/personal-radar-*.apk | head -1)
+          OUT="$(basename "$APK")"
+          echo "Publishing $OUT (sha256 $APK_SHA256)"
+          if ! gh release view personal-radar-apk >/dev/null 2>&1; then
+            gh release create personal-radar-apk --title "Personal Radar (APK)" \
+              --notes "نزّل $OUT وثبّته على الموبايل." --prerelease
+          fi
+          # ملف APK واحد بس في الإصدار: بنشيل القديم قبل ما نرفع الجديد.
+          gh release view personal-radar-apk --json assets --jq '.assets[].name' | while read -r a; do
+            if [ -n "$a" ]; then gh release delete-asset personal-radar-apk "$a" --yes; fi
+          done
+          gh release upload personal-radar-apk "$OUT"
