@@ -130,9 +130,14 @@ export default function DevicesCard() {
     <div className="card">
       <div className="row" style={{ alignItems: 'center', marginBottom: 8 }}>
         <h2 style={{ margin: 0 }}>الأجهزة والتسجيل</h2>
-        <button className="btn" onClick={createInvite} disabled={busy}>
-          {busy ? 'جارٍ التنفيذ…' : 'رابط جهاز جديد'}
-        </button>
+        <div className="row" style={{ gap: 6 }}>
+          <button className="btn" type="button" onClick={() => { setNotice(null); void load(); }} disabled={busy} aria-label="تحديث قائمة الأجهزة وروابط التسجيل">
+            تحديث القائمة
+          </button>
+          <button className="btn" onClick={createInvite} disabled={busy}>
+            {busy ? 'جارٍ التنفيذ…' : 'رابط جهاز جديد'}
+          </button>
+        </div>
       </div>
       <p className="hint">
         التطبيق يفتح بلا كلمة مرور على الأجهزة المسجَّلة فقط. رابط الجهاز الجديد لمرة واحدة وصلاحيته ساعة، فلو ضاع
