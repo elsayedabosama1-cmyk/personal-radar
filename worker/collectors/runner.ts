@@ -273,10 +273,21 @@ export async function runIngestion(envInput: Env, options: { sourceId?: number; 
     }
   }
 
+  // التنبيهات والتقليم مش أساسيين للرصد: فشلهم ما يمنعش تسجيل الاستهلاك
+  // ولا الدورة اللي بعدهم.
   setPhase('alerts');
-  const alertsCreated = await evaluateAlerts(env, settings);
+  let alertsCreated = 0;
+  try {
+    alertsCreated = await evaluateAlerts(env, settings);
+  } catch (error) {
+    console.error('alerts failed', (error as Error).message);
+  }
   setPhase('prune');
-  await pruneOldData(env, settings);
+  try {
+    await pruneOldData(env, settings);
+  } catch (error) {
+    console.error('prune failed', (error as Error).message);
+  }
 
   setPhase('budget');
   const cycleWrites = currentCycleWrites();

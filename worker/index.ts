@@ -89,7 +89,18 @@ async function runScheduled(env: Env): Promise<void> {
   try {
     await runIngestion(env, { force: false });
   } catch (error) {
-    console.error('ingest failed', (error as Error).message);
+    const message = `${new Date().toISOString()} ${(error as Error).message ?? 'unknown'}`.slice(0, 400);
+    console.error('ingest failed', message);
+    // أثر دائم: الدورة اللي بتفشل لازم تسيب سببها في القاعدة، مش في اللوج بس.
+    try {
+      await env.DB.prepare(
+        "INSERT INTO user_settings (key, value, updated_at) VALUES ('ingest.last_error', ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at"
+      )
+        .bind(message, new Date().toISOString())
+        .run();
+    } catch (persistError) {
+      console.error('ingest error persist failed', (persistError as Error).message);
+    }
   }
 
   const hour = cairoHour();
