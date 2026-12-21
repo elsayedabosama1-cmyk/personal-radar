@@ -57,6 +57,7 @@ export const CATEGORY_LABELS: Record<string, string> = {
   complaints: 'شكاوى المواطنين',
   incidents: 'الحوادث والأزمات',
   services: 'الخدمات والمرافق',
+  ad: 'إعلان',
   news: 'أخبار',
   local: 'محلي'
 };

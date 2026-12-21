@@ -183,11 +183,16 @@ export const CATEGORIES: { key: string; label: string; keywords: string[] }[] = 
   { key: 'decisions', label: 'قرارات المحافظة', keywords: ['محافظ', 'قرار', 'مجلس المدينه', 'المحافظه', 'الوحده المحليه', 'اجتماع'] },
   { key: 'complaints', label: 'شكاوى المواطنين', keywords: ['شكوي', 'شكاوى', 'مطلب', 'مطالب', 'استغاثه', 'نطالب', 'احتجاج'] },
   { key: 'incidents', label: 'الحوادث والأزمات', keywords: ['حادث', 'حريق', 'وفاه', 'اصابه', 'انهيار', 'ازمه', 'انقاذ'] },
+  { key: 'ad', label: 'إعلان', keywords: ['احجز', 'اطلب', 'ابلكيشن', 'للطلب', 'استفسار', 'سيارات مستعمل', 'معرض سيارات', 'سعر الكاش', 'تقسيط', 'للبيع', 'للايجار', 'اطقم', 'مول '] },
   { key: 'services', label: 'الخدمات والمرافق', keywords: ['خدمات', 'مرفق', 'مرافق', 'مكتب', 'شهر عقاري', 'سجل مدني', 'تموين'] }
 ];
 
 export function classifyCategory(text: string): string | null {
   const norm = normalizeArabic(text);
+  // الإعلان ليه أولوية: عنوان زي «افضل دكتور اصابات ملاعب… احجز الآن» بيلمس
+  // كلمة رياضة («لاعب» جوه «ملاعب») وكان بيتصنّف رياضة وهو إعلان.
+  const adKeywords = CATEGORIES.find((c) => c.key === 'ad')?.keywords ?? [];
+  if (adKeywords.some((kw) => norm.includes(normalizeArabic(kw)))) return 'ad';
   let best: { key: string; hits: number } | null = null;
   for (const cat of CATEGORIES) {
     let hits = 0;

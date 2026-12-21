@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useApi } from '../lib/useApi';
 import type { Topic } from '../lib/types';
 import { Badge, Empty, ErrorBox, Loading, TopicCard } from '../components/ui';
@@ -9,13 +9,40 @@ interface TopicsResponse {
   topics: Topic[];
 }
 
+/** التبويبات: النبض الافتراضي بيستبعد الرياضة والإعلانات، لكنهم موجودين في تبويب لو حد عايزهم. */
+const TABS = [
+  { key: 'pulse', label: 'قضايا المحلة' },
+  { key: 'sports', label: 'رياضة' },
+  { key: 'ad', label: 'إعلانات' }
+] as const;
+
+type TabKey = (typeof TABS)[number]['key'];
+
+const HIDDEN_FROM_PULSE = new Set(['sports', 'ad']);
+
 export default function MahallaPage() {
+  const [tab, setTab] = useState<TabKey>('pulse');
   const [category, setCategory] = useState('');
-  const path = `/api/topics?scope=mahalla&limit=50${category ? `&category=${category}` : ''}`;
+  const path = '/api/topics?scope=mahalla&limit=100';
   const { data, loading, error, reload } = useApi<TopicsResponse>(path);
 
+  const all = data?.topics ?? [];
+  const counts = useMemo(() => {
+    const sports = all.filter((t) => t.category === 'sports').length;
+    const ads = all.filter((t) => t.category === 'ad').length;
+    return { pulse: all.length - sports - ads, sports, ad: ads };
+  }, [all]);
+
+  const visible = useMemo(() => {
+    const base =
+      tab === 'pulse'
+        ? all.filter((t) => !HIDDEN_FROM_PULSE.has(String(t.category)))
+        : all.filter((t) => t.category === tab);
+    return category ? base.filter((t) => t.category === category) : base;
+  }, [all, tab, category]);
+
   const grouped = new Map<string, Topic[]>();
-  (data?.topics ?? []).forEach((topic) => {
+  visible.forEach((topic) => {
     const key = topic.category ?? 'other';
     const list = grouped.get(key) ?? [];
     list.push(topic);
@@ -32,6 +59,19 @@ export default function MahallaPage() {
       </div>
 
       <div className="toolbar">
+        <div role="tablist" aria-label="نوع القضايا" style={{ display: 'flex', gap: 8 }}>
+          {TABS.map((item) => (
+            <button
+              key={item.key}
+              role="tab"
+              aria-selected={tab === item.key}
+              className={tab === item.key ? 'chip active' : 'chip'}
+              onClick={() => setTab(item.key)}
+            >
+              {item.label} <Badge>{counts[item.key]}</Badge>
+            </button>
+          ))}
+        </div>
         <select value={category} onChange={(e) => setCategory(e.target.value)} aria-label="تصفية بالتصنيف">
           <option value="">كل التصنيفات</option>
           {Object.entries(CATEGORY_LABELS).map(([key, label]) => (
@@ -41,13 +81,15 @@ export default function MahallaPage() {
           ))}
         </select>
         <span className="label">
-          {category ? `قضايا ${categoryLabel(category)}: ${data?.total ?? 0}` : `إجمالي القضايا المحلية: ${data?.total ?? 0}`}
+          {tab === 'pulse' ? `قضايا المحلة: ${visible.length}` : `${TABS.find((t) => t.key === tab)?.label}: ${visible.length}`}
         </span>
       </div>
 
       {loading ? <Loading /> : null}
       {error ? <ErrorBox message={error} onRetry={reload} /> : null}
-      {!loading && !error && (data?.topics.length ?? 0) === 0 ? <Empty text="لا توجد قضايا محلية مرصودة في هذه الفترة." /> : null}
+      {!loading && !error && visible.length === 0 ? (
+        <Empty text={tab === 'pulse' ? 'لا توجد قضايا محلية مرصودة في هذه الفترة.' : 'لا توجد قضايا في هذا التبويب.'} />
+      ) : null}
 
       {[...grouped.entries()].map(([key, topics]) => (
         <div key={key} className="card">
