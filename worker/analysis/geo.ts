@@ -36,6 +36,20 @@ function wordMatchesNeedle(word: string, needle: string): boolean {
   return false;
 }
 
+/** سياقات فيها كلمة «الغربية» ومش المقصود بيها محافظة الغربية. */
+const GHARBIA_FALSE_CONTEXTS = [
+  'الضفه الغربيه',
+  'الصحف الغربيه',
+  'الدول الغربيه',
+  'المنطقه الغربيه',
+  'الجبهه الغربيه',
+  'الحضاره الغربيه',
+  'الثقافه الغربيه',
+  'الكنيسه الغربيه',
+  'الاقاليم الغربيه',
+  'الغارديان'
+];
+
 /** «الضفة الغربية» مش محافظة الغربية — بنشيل قرينة المحافظة من النص ده. */
 export function isWestBankText(text: string): boolean {
   return normalizeArabic(text).includes('الضفه الغربيه');
@@ -125,7 +139,11 @@ export function matchLocations(
   }
   const found: GeoMatch[] = [];
   const seen = new Set<number>();
+  // لو النص بيقول «الصحف الغربية» أو «الضفة الغربية»، صف المحافظة نفسه يتشال
+  // والمدن (طنطا، سمنود…) تفضل شغالة.
+  const suppressGovernorate = GHARBIA_FALSE_CONTEXTS.some((ctx) => norm.includes(ctx));
   for (const p of prepared) {
+    if (suppressGovernorate && p.row.kind === 'governorate') continue;
     for (const needle of p.needles) {
       const hit = words.find((entry) => wordMatchesNeedle(entry.word, needle.text));
       if (!hit) continue;

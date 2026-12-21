@@ -105,6 +105,16 @@ describe('مطابقة المحافظة والأشكال الملزوقة', () =
     expect(excerptLocationMatches('أحداث في الضفة الغربية اليوم', withGovernorate)).toHaveLength(0);
   });
 
+  it('ما يطابقش «الصحف الغربية» كمحافظة', () => {
+    const matches = matchLocations('مقال في الغارديان.. في جولتنا على الصحف الغربية اليوم', withGovernorate);
+    expect(matches.map((m) => m.name)).not.toContain('محافظة الغربية');
+  });
+
+  it('يطابق «الغربية.. تحصين» كمحافظة', () => {
+    const matches = matchLocations('الغربية.. تحصين 188 ألف رأس ماشية ضد الحمى القلاعية', withGovernorate);
+    expect(matches.map((m) => m.name)).toContain('محافظة الغربية');
+  });
+
   it('يستثني اسم شركة قبل المكان', () => {
     const matches = excerptLocationMatches('أرباح شركة المحلة للغزل والنسيج ترتفع', withGovernorate);
     expect(matches.map((m) => m.scope)).not.toContain('mahalla');
