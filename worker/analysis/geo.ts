@@ -16,6 +16,29 @@ export interface GeoMatch {
   kind: string;
   scope: string;
   matched: string;
+  /** موضع بداية الكلمة المطابقة في النص المُطبَّع (للنافذة والاستثناءات). */
+  index?: number;
+}
+
+/** حروف الجر والـ«ال» اللي العربي بيلزقها في أول الكلمة: بالمحلة، وطنطا، بسمنود. */
+const ARABIC_PREFIXES = [
+  'ب', 'ل', 'و', 'ك', 'ف',
+  'ال', 'بال', 'لل', 'وال', 'ول', 'كال', 'فال',
+  // تراكيب شائعة في العناوين: «وبالمحلة»، «وللأهالي»
+  'وب', 'ول', 'وك', 'وف', 'وبال', 'وكال', 'وفال', 'ولل'
+];
+
+function wordMatchesNeedle(word: string, needle: string): boolean {
+  if (word === needle) return true;
+  for (const prefix of ARABIC_PREFIXES) {
+    if (word.length > needle.length && word.startsWith(prefix) && word.slice(prefix.length) === needle) return true;
+  }
+  return false;
+}
+
+/** «الضفة الغربية» مش محافظة الغربية — بنشيل قرينة المحافظة من النص ده. */
+export function isWestBankText(text: string): boolean {
+  return normalizeArabic(text).includes('الضفه الغربيه');
 }
 
 /** كلمات عامة لا تكفي وحدها للجزم بأن المنشور يخص المحلة (القسم ٣ من الوثيقة). */
@@ -86,21 +109,55 @@ export function prepareLocations(rows: LocationRow[]): PreparedLocation[] {
     .filter((p) => p.needles.length > 0);
 }
 
-export function matchLocations(text: string, prepared: PreparedLocation[]): GeoMatch[] {
-  const norm = ` ${normalizeArabic(text)} `;
-  if (norm.trim().length < 3) return [];
+export function matchLocations(
+  text: string,
+  prepared: PreparedLocation[],
+  opts: { maxIndex?: number } = {}
+): GeoMatch[] {
+  const norm = normalizeArabic(text);
+  if (norm.length < 3) return [];
+  // الكلمات مع موضعها مرة واحدة، بدل includes على كل كلمة مفتاحية.
+  const words: { word: string; at: number }[] = [];
+  let cursor = 0;
+  for (const word of norm.split(' ')) {
+    if (word) words.push({ word, at: cursor });
+    cursor += word.length + 1;
+  }
   const found: GeoMatch[] = [];
   const seen = new Set<number>();
   for (const p of prepared) {
     for (const needle of p.needles) {
-      if (norm.includes(` ${needle.text} `) && !seen.has(p.row.id)) {
-        found.push({ id: p.row.id, name: p.row.name, kind: p.row.kind, scope: p.row.scope, matched: needle.original });
-        seen.add(p.row.id);
-        break;
-      }
+      const hit = words.find((entry) => wordMatchesNeedle(entry.word, needle.text));
+      if (!hit) continue;
+      if (opts.maxIndex !== undefined && hit.at > opts.maxIndex) continue;
+      if (seen.has(p.row.id)) break;
+      found.push({ id: p.row.id, name: p.row.name, kind: p.row.kind, scope: p.row.scope, matched: needle.original, index: hit.at });
+      seen.add(p.row.id);
+      break;
     }
   }
   return found;
+}
+
+/**
+ * مطابقة من وصف الخبر لما العنوان مافيهوش مكان: بنقبل أول matchWindowChars حرف
+ * بس، وبنستثني «الضفة الغربية» وأسماء الشركات. قبل كده كانت كل تطابقات
+ * المدينة/المحلة من الوصف بتترمي، فخبر زي «اتهام ممرض بمركز قلب المحلة»
+ * (العنوان من غير مكان) كان بيتصنّف خارج النطاق.
+ */
+export function excerptLocationMatches(
+  excerpt: string | null,
+  prepared: PreparedLocation[],
+  matchWindowChars = 120
+): GeoMatch[] {
+  if (!excerpt) return [];
+  if (isWestBankText(excerpt)) return [];
+  const norm = normalizeArabic(excerpt);
+  return matchLocations(excerpt, prepared, { maxIndex: matchWindowChars }).filter((m) => {
+    if (m.index === undefined) return true;
+    const before = norm.slice(Math.max(0, m.index - 25), m.index);
+    return !before.includes('شركه');
+  });
 }
 
 /** يحدد النطاق الجغرافي من قرائن صريحة فقط؛ الافتراضي «other» لا «mahalla». */

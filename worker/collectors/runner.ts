@@ -6,7 +6,7 @@ import { collectYoutube } from './youtube';
 import { collectTelegram } from './telegram';
 import { canonicalUrl, sha256Hex, truncate , unwrapRedirectUrl } from '../lib/text';
 import { nowIso , sanitizePublishedAt } from '../lib/time';
-import { classifyCategory, loadLocations, matchLocations, prepareLocations, resolveGeoScope } from '../analysis/geo';
+import { classifyCategory, excerptLocationMatches, isWestBankText, loadLocations, matchLocations, prepareLocations, resolveGeoScope } from '../analysis/geo';
 import { assignPendingItems } from '../analysis/cluster';
 import { loadLastSnapshotTimes, readTrendSettings, refreshTrend, type TrendResult } from '../analysis/trend';
 import { evaluateAlerts } from '../analysis/alerts';
@@ -78,9 +78,14 @@ export async function storeItems(env: Env, source: SourceRow, rawItems: RawItem[
     // المطابقة تبدأ بالعنوان. المطابقة من الوصف وحده تستبعد اسم المدينة العام
     // لتقليل الأخطاء الناتجة عن روابط وعناوين أخرى داخل وصف الخلاصة.
     const titleMatches = matchLocations(raw.title, locations);
-    const matches = titleMatches.length
-      ? titleMatches
-      : matchLocations(raw.excerpt ?? '', locations).filter((m) => !(m.kind === 'city' && m.scope === 'mahalla'));
+    // العنوان أولًا. لو مافيهوش مكان، بنقبل مكان من أول ١٢٠ حرف من الوصف —
+    // قبل كده كانت تطابقات المدينة/المحلة من الوصف بتترمي كلها، فأخبار زي
+    // «اتهام ممرض بمركز قلب المحلة» (عنوانها من غير مكان) كانت بتضيع.
+    const rawMatches = titleMatches.length ? titleMatches : excerptLocationMatches(raw.excerpt, locations);
+    // «الضفة الغربية» مش محافظة الغربية.
+    const matches = isWestBankText(`${raw.title} ${raw.excerpt ?? ''}`)
+      ? rawMatches.filter((m) => m.scope !== 'gharbia')
+      : rawMatches;
     const geoScope = resolveGeoScope(matches, raw.title);
     const category = classifyCategory(text) ?? source.category ?? null;
 
