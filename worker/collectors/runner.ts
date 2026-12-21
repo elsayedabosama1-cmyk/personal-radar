@@ -218,6 +218,11 @@ export async function runIngestion(envInput: Env, options: { sourceId?: number; 
     }
   }
 
+  // تسجيل الاستهلاك بعد الجمع مباشرة: أكبر بند كتابة هو إدخال المنشورات، ولازم
+  // يتحسب حتى لو مرحلة تحليل بعد كده فشلت (حصلت في دورة 00:30 UTC).
+  const collectionWrites = currentCycleWrites();
+  await recordWriteUsage(envInput, collectionWrites);
+
   setPhase('cluster');
   const assign = await assignPendingItems(env, {
     threshold: Number(settings.get('cluster.similarity_threshold') ?? '0.42'),
@@ -291,7 +296,7 @@ export async function runIngestion(envInput: Env, options: { sourceId?: number; 
 
   setPhase('budget');
   const cycleWrites = currentCycleWrites();
-  const dayTotal = await recordWriteUsage(envInput, cycleWrites);
+  const dayTotal = await recordWriteUsage(envInput, cycleWrites - collectionWrites);
   if (metricsEnabled(env)) console.log(metricsLogLine());
   if (dayTotal >= 0) console.log(`write-budget: الدورة كتبت ${cycleWrites} صف؛ إجمالي اليوم ${dayTotal} من ${budget.limit}`);
 
