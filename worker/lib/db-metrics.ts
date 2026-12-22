@@ -119,6 +119,14 @@ export function metricsReport(): MetricsReport {
   };
 }
 
+/** أكبر بنود الكتابة في الدورة، مختصرة لصف إعدادات واحد: phase/statement=writes. */
+export function metricsTopWrites(n = 10): string {
+  return metricsReport()
+    .lines.slice(0, n)
+    .map((line) => `${line.phase}/${line.statement}=${line.writes}`)
+    .join(' ');
+}
+
 /** سطر واحد في اللوج: إجمالي الدورة + أكبر عشرة بنود كتابة. */
 export function metricsLogLine(): string {
   const report = metricsReport();

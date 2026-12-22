@@ -22,6 +22,12 @@ export interface WriteBudget {
 const DAY_KEY_PREFIX = 'writes.day.';
 const DEFAULT_LIMIT = 45000;
 const DEFAULT_LEAN_RATIO = 0.8;
+/**
+ * معامل معايرة: عدّادنا الداخلي بيقلّل عن رقم Cloudflare لأن D1 بيحسب صفوف
+ * الفهارس كمان. قياس ٢٠–٢١ ديسمبر: ٦٠٦١٠ فعلي مقابل ٤٧٦٤١ معدود = ١٫٢٧.
+ * القيمة قابلة للتعديل من الإعدادات من غير نشر.
+ */
+const DEFAULT_CALIBRATION = 1.27;
 
 function todayKey(): string {
   return `${DAY_KEY_PREFIX}${new Date().toISOString().slice(0, 10)}`;
@@ -47,7 +53,11 @@ export async function recordWriteUsage(env: Env, cycleWrites: number): Promise<n
   const key = todayKey();
   try {
     const current = Number(await setting(env, key, '0'));
-    const next = (Number.isFinite(current) ? current : 0) + Math.max(0, cycleWrites);
+    const factorRaw = Number(await setting(env, 'writes.calibration_factor', String(DEFAULT_CALIBRATION)));
+    const factor = Number.isFinite(factorRaw) && factorRaw >= 1 && factorRaw <= 3 ? factorRaw : DEFAULT_CALIBRATION;
+    // بنسجّل المُعايَر عشان الحارس يقارن برقم قريب من رقم Cloudflare.
+    const calibrated = Math.round(Math.max(0, cycleWrites) * factor);
+    const next = (Number.isFinite(current) ? current : 0) + calibrated;
     await env.DB.prepare(
       'INSERT INTO user_settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at'
     )

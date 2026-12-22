@@ -13,7 +13,7 @@ import { evaluateAlerts } from '../analysis/alerts';
 import { computeTopicInsights } from '../analysis/insights';
 import { pruneOldData, cutoffIso } from '../analysis/retention';
 import { isBlockedUrl, loadBlockedDomains } from '../lib/blocklist';
-import { instrumentEnv, metricsEnabled, metricsLogLine, setPhase, startMetrics } from '../lib/db-metrics';
+import { instrumentEnv, metricsEnabled, metricsLogLine, metricsTopWrites, setPhase, startMetrics } from '../lib/db-metrics';
 import { currentCycleWrites, readWriteBudget, recordWriteUsage } from '../lib/write-budget';
 import { loadDnsCache, saveDnsCache } from '../lib/dns-store';
 
@@ -275,6 +275,17 @@ export async function runIngestion(envInput: Env, options: { sourceId?: number; 
   // يتحسب حتى لو مرحلة تحليل بعد كده فشلت (حصلت في دورة 00:30 UTC).
   const collectionWrites = currentCycleWrites();
   await recordWriteUsage(envInput, collectionWrites);
+  // تفصيل بنود الكتابة بيتحفظ في صف إعدادات واحد عشان نعرف من غير tail أنهي
+  // استعلام بياكل الحصة (صف واحد لكل دورة).
+  try {
+    await envInput.DB.prepare(
+      'INSERT INTO user_settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at'
+    )
+      .bind('writes.last_cycle_top', `${collectionWrites} :: ${metricsTopWrites(10)}`, nowIso())
+      .run();
+  } catch {
+    /* القياس ما يكسرش الدورة */
+  }
 
   setPhase('cluster');
   const assign = await assignPendingItems(env, {
