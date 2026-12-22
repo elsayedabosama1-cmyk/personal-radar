@@ -78,7 +78,10 @@ function isDue(source: SourceRow, force: boolean): boolean {
   if (force) return true;
   if (!source.last_run_at) return true;
   const next = new Date(source.last_run_at).getTime() + source.interval_minutes * 60_000;
-  return Date.now() >= next;
+  // سماحية دقيقتين: الدورات كل ٣٠ دقيقة بالظبط، ومصدر فاصلته ٣٠ دقيقة واشتغل
+  // الساعة ١٧:٠١ يبقى مستحق ١٧:٣١ — يعني الدورة اللي بعدها بتفوتها بدقيقة
+  // وتقعد فاضية. السماحية دي بتخلي كل دورة تشغّل المصادر المستحقة فعلاً.
+  return Date.now() + 120_000 >= next;
 }
 
 export async function storeItems(env: Env, source: SourceRow, rawItems: RawItem[], maxItems: number, windowHours = 48): Promise<number> {
