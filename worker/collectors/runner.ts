@@ -30,6 +30,29 @@ export interface IngestSummary {
   perSource: { key: string; status: string; found: number; added: number; error?: string }[];
 }
 
+/**
+ * إيقاف مؤقت مجدول لمصادر: بنحط `sources.paused_keys` و`sources.paused_until`،
+ * والرجوع بيتنفذ من الدورة نفسها أول ما الوقت يعدّي — مش محتاج حد يفتكر.
+ * الإيقاف المؤقت بيستخدم `enabled = 0` (نفس اللي بيمنع التشغيل).
+ */
+export async function restorePausedSources(env: Env): Promise<string[]> {
+  const settings = await getSettings(env);
+  const until = settings.get('sources.paused_until');
+  const keys = (settings.get('sources.paused_keys') ?? '').split(',').map((k) => k.trim()).filter(Boolean);
+  if (!until || keys.length === 0) return [];
+  const untilMs = new Date(until).getTime();
+  if (!Number.isFinite(untilMs) || Date.now() < untilMs) return [];
+  const restored: string[] = [];
+  for (const key of keys) {
+    const res = await env.DB.prepare('UPDATE sources SET enabled = 1, updated_at = ? WHERE key = ? AND enabled = 0')
+      .bind(nowIso(), key)
+      .run();
+    if ((res.meta?.changes ?? 0) > 0) restored.push(key);
+  }
+  await env.DB.prepare("DELETE FROM user_settings WHERE key IN ('sources.paused_keys','sources.paused_until')").run();
+  return restored;
+}
+
 export async function getSettings(env: Env): Promise<Map<string, string>> {
   const rows = await env.DB.prepare('SELECT key, value FROM user_settings').all<{ key: string; value: string }>();
   return new Map((rows.results ?? []).map((r) => [r.key, r.value]));
