@@ -84,6 +84,8 @@ export async function storeItems(env: Env, source: SourceRow, rawItems: RawItem[
       excerpt: raw.excerpt,
       prepared: locations,
       sourceScope: source.scope,
+      sourceKind: source.kind,
+      sourceKey: source.key,
       category
     });
     // خبر رياضة من موقع عام من غير أي فريق محلي: ما يتخزنش أصلًا.
@@ -155,8 +157,12 @@ export function orderSourcesForCycle<T extends { key: string; scope?: string; la
   const local = all.filter((s) => isLocalPriority(s) && !isGoogle(s)).sort(byAge);
   const google = all.filter(isGoogle).sort(byAge);
   const rest = all.filter((s) => !isLocalPriority(s) && !isGoogle(s)).sort(byAge);
-  const nextGoogle = google[0];
-  const fixed = nextGoogle ? [...local, nextGoogle] : local;
+  // مصدران Google في الدورة، بشرط إن واحد منهم محلي (قرار المالك ٢٢ ديسمبر).
+  const first = google[0];
+  let second = google.find((g) => g !== first && isLocalPriority(g));
+  if (first && isLocalPriority(first) && !second) second = google.find((g) => g !== first);
+  const googlePicks = [first, second].filter((g): g is T => Boolean(g));
+  const fixed = [...local, ...googlePicks];
   // المحلية أولًا دائمًا، ثم مصدر Google، ثم الأقدم من الباقي.
   const remaining = Math.max(0, maxSources - fixed.length);
   return [...fixed, ...rest.slice(0, remaining)];
@@ -217,7 +223,9 @@ export async function runIngestion(envInput: Env, options: { sourceId?: number; 
       continue;
     }
 
-    if (ran > 0) await new Promise((resolve) => setTimeout(resolve, 1500));
+    // Google News بترد 503 على الطلبات المتتابعة من مراكز البيانات، فبناخد وقفة أطول قبلها.
+    const pauseMs = source.key.startsWith('gnews-') ? 5000 : 1500;
+    if (ran > 0) await new Promise((resolve) => setTimeout(resolve, pauseMs));
     setPhase('sources');
     const run = await env.DB.prepare('INSERT INTO collection_runs (source_id, started_at, status) VALUES (?, ?, ?)')
       .bind(source.id, nowIso(), 'running')

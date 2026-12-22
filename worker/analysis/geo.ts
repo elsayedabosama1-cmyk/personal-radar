@@ -316,6 +316,10 @@ export function resolveItemGeo(args: {
   excerpt: string | null;
   prepared: PreparedLocation[];
   sourceScope: string;
+  /** نوع المصدر: search مصادر بحث (Google/Bing) بترجع نتائج بره النطاق، فما بتاخدش نطاقًا افتراضيًا. */
+  sourceKind?: string;
+  /** مفتاح المصدر — بيحل نطاق «local» العام لمحافظة معروفة زي gharbianews. */
+  sourceKey?: string;
   category: string | null;
 }): GeoDecision {
   const maskedTitle = maskQuotedTitles(args.title);
@@ -329,19 +333,44 @@ export function resolveItemGeo(args: {
   // عنوان «صور/فيديو/شاهد» ما يتحسبش محلي غير لو معاه علامة خدمية أو نادي محلي:
   // «٢٥ صورة من أعمال محمد منير.. جمهورية زفتى والمصير» مش خبر من زفتى.
   const localSource = args.sourceScope === 'mahalla' || args.sourceScope === 'gharbia';
+  // لو الفلتر شال المكان بقرار (رياضة من غير نادي محلي، عنوان «صور» ترفيهي)
+  // ما نرجّعوش بالنطاق الافتراضي بتاع المصدر.
+  let demoted = false;
   if (hasMediaMarker(args.title) && !localSource) {
     const strongLocal =
       (hasLocalClubToken(maskedTitle) || hasLocalServiceMarker(maskedTitle)) &&
       titleMatches.some((m) => m.scope === 'mahalla' || m.scope === 'gharbia');
-    if (!strongLocal) matches = matches.filter((m) => m.scope !== 'mahalla' && m.scope !== 'gharbia');
+    if (!strongLocal && matches.some((m) => m.scope === 'mahalla' || m.scope === 'gharbia')) {
+      matches = matches.filter((m) => m.scope !== 'mahalla' && m.scope !== 'gharbia');
+      demoted = true;
+    }
   }
   if (args.category === 'sports') {
     const localInTitle =
       titleMatches.some((m) => m.scope === 'mahalla' || m.scope === 'gharbia') || hasLocalClubToken(maskedTitle);
     if (!localInTitle) {
+      demoted = true;
       if (!localSource && hasSportsMarker(args.title)) return { geoScope: 'other', matches: [], drop: true };
+      if (matches.some((m) => m.scope === 'mahalla' || m.scope === 'gharbia')) demoted = true;
       matches = matches.filter((m) => m.scope !== 'mahalla' && m.scope !== 'gharbia');
     }
+  }
+  // مصدر محلي (شركة مياه الغربية، غزل المحلة…) وخبر من غير أي مكان صريح:
+  // النطاق الافتراضي هو نطاق المصدر. قبل كده خبر زي «رئيس مياه الغربية يتابع
+  // محطة قطور» كان بيتحسب «other» لأن العنوان ما ذكرش اسم مكان صريح.
+  // النطاق الافتراضي للمصادر المحلية المؤسسية بس (صفحة شركة المياه، خلاصة موقع محلي).
+  // مصادر البحث (gnews/bing) بترجع نتائج من بره النطاق، فما ينفعش تاخد افتراضي.
+  const institutional = args.sourceKind !== 'search';
+  let scope = args.sourceScope;
+  // بعض المصادر مسجّلة «local» من غير محافظة (غربية نيوز). بنستنتجها من مفتاح المصدر.
+  if (scope === 'local') {
+    const key = (args.sourceKey ?? '').toLowerCase();
+    if (key.includes('gharbia') || key.includes('gharbiya')) scope = 'gharbia';
+    else if (key.includes('mahalla')) scope = 'mahalla';
+  }
+  const sourceDefault = institutional && (scope === 'mahalla' || scope === 'gharbia') ? scope : null;
+  if (sourceDefault && !demoted && rawMatches.length === 0 && matches.length === 0) {
+    return { geoScope: sourceDefault, matches: [], drop: false };
   }
   return { geoScope: resolveGeoScope(matches, args.title), matches, drop: false };
 }

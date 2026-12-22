@@ -73,3 +73,20 @@ describe('قواعد الفلتر المحلي الجديدة', () => {
     expect(d.geoScope).toBe('mahalla');
   });
 });
+
+describe('النطاق الافتراضي للمصادر المحلية', () => {
+  it('خبر من مصدر محلي بلا مكان صريح بياخد نطاق المصدر', () => {
+    const d = decide('رئيس الشركة يترأس اجتماعا لمناقشة موقف محطة المياه المرشحة', { sourceScope: 'gharbia' });
+    expect(d.geoScope).toBe('gharbia');
+  });
+
+  it('خبر من مصدر محلي فيه مكان صريح بياخد المكان ده', () => {
+    const d = decide('رئيس الشركة يتفقد محطة المياه بطنطا', { sourceScope: 'mahalla' });
+    expect(d.geoScope).toBe('gharbia');
+  });
+
+  it('خبر من مصدر عام بلا مكان يفضل other', () => {
+    const d = decide('رئيس الشركة يترأس اجتماعا لمناقشة موقف محطة المياه المرشحة', { sourceScope: 'egypt' });
+    expect(d.geoScope).toBe('other');
+  });
+});
