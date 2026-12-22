@@ -123,6 +123,45 @@ export async function storeItems(env: Env, source: SourceRow, rawItems: RawItem[
   return added;
 }
 
+/** المصادر المحلية اللي بتشتغل في كل دورة، مهما كان السقف. */
+export const LOCAL_PRIORITY_KEYS = [
+  'gnews-mahalla',
+  'gnews-gharbia',
+  'gnews-ghazl',
+  'cairo24',
+  'ghwsc-gharbia',
+  'bing-mahalla',
+  'bing-gharbia',
+  'gharbianews'
+];
+
+function isLocalPriority(source: { key: string; scope?: string }): boolean {
+  return LOCAL_PRIORITY_KEYS.includes(source.key) || source.scope === 'mahalla' || source.scope === 'gharbia';
+}
+
+/**
+ * ترتيب المصادر داخل الدورة:
+ * ١) المحلية غير التابعة لـGoogle — كلها، كل دورة.
+ * ٢) مصدر Google واحد (الأقدم تشغيلًا) — المحلي منه أو العام.
+ * ٣) الباقي بالأقدم تشغيلًا حتى السقف.
+ * والتنفيذ بيقطع عند maxSources بعد تخطي اللي مش مستحق.
+ */
+export function orderSourcesForCycle<T extends { key: string; scope?: string; last_run_at?: string | null; id?: number }>(
+  all: T[],
+  maxSources: number
+): T[] {
+  const byAge = (a: T, b: T) => String(a.last_run_at ?? '').localeCompare(String(b.last_run_at ?? '')) || (a.id ?? 0) - (b.id ?? 0);
+  const isGoogle = (s: T) => s.key.startsWith('gnews-');
+  const local = all.filter((s) => isLocalPriority(s) && !isGoogle(s)).sort(byAge);
+  const google = all.filter(isGoogle).sort(byAge);
+  const rest = all.filter((s) => !isLocalPriority(s) && !isGoogle(s)).sort(byAge);
+  const nextGoogle = google[0];
+  const fixed = nextGoogle ? [...local, nextGoogle] : local;
+  // المحلية أولًا دائمًا، ثم مصدر Google، ثم الأقدم من الباقي.
+  const remaining = Math.max(0, maxSources - fixed.length);
+  return [...fixed, ...rest.slice(0, remaining)];
+}
+
 export async function runIngestion(envInput: Env, options: { sourceId?: number; force?: boolean } = {}): Promise<IngestSummary> {
   const startedAt = nowIso();
   // كل استعلام في الدورة بيتعدّ (صفوف كتابة/قراءة) من غير أي كتابة إضافية،
@@ -149,21 +188,15 @@ export async function runIngestion(envInput: Env, options: { sourceId?: number; 
 
   const sourcesQuery = options.sourceId
     ? env.DB.prepare('SELECT * FROM sources WHERE id = ?').bind(options.sourceId)
-    // نقرأ ضعف العدد المطلوب لأن المصادر اللي مش مستحقة (لسه ما فاتش وقتها) بتتخطى
-    // بعد الاختيار، فتوسيع القائمة يخلّي كل دورة تشغّل العدد المستحق فعلًا.
-    : env.DB.prepare('SELECT * FROM sources WHERE enabled = 1 ORDER BY COALESCE(last_run_at, \'1970-01-01\') ASC, id ASC LIMIT ?').bind(maxSources * 2);
+    // نقرأ كل المصادر المفعّلة: الترتيب بيتحسب في orderSourcesForCycle.
+    : env.DB.prepare('SELECT * FROM sources WHERE enabled = 1 ORDER BY COALESCE(last_run_at, \'1970-01-01\') ASC, id ASC');
 
   const allSources = (await sourcesQuery.all<SourceRow>()).results ?? [];
-  // Google News يحجم الطلبات المتتابعة من شبكات مراكز البيانات (503)، لذلك
-  // نسمح بمصدر Google واحد فقط في الدورة الواحدة: الأقدم تشغيلًا أولًا، والباقي
-  // ينتظر الدورة التالية. النتيجة: كل خلاصة تُحدَّث كل ساعتين تقريبًا بدلًا من
-  // أن تفشل كلها معًا.
-  const googleSources = allSources.filter((s) => s.key.startsWith('gnews-'));
-  const otherSources = allSources.filter((s) => !s.key.startsWith('gnews-'));
-  const nextGoogle = googleSources
-    .slice()
-    .sort((a, b) => String(a.last_run_at ?? '').localeCompare(String(b.last_run_at ?? '')))[0];
-  const sources = options.sourceId || !nextGoogle ? allSources : [...otherSources, nextGoogle];
+  // المصادر المحلية أولوية دائمة في كل دورة: تغطية المحلة والغربية هي غرض الرادار،
+  // وما يصحّش تتبدّل مع مصادر وطنية. الباقي بيتناوب، ومصدر Google واحد بس في الدورة
+  // (Google News بترفض الطلبات المتتابعة من مراكز البيانات) — والاختيار فيهم عادل:
+  // الأقدم تشغيلًا أولًا.
+  const sources = options.sourceId ? allSources : orderSourcesForCycle(allSources, maxSources);
   const perSource: IngestSummary['perSource'] = [];
   let itemsFound = 0;
   let itemsNew = 0;
