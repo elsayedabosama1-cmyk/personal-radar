@@ -163,9 +163,11 @@ export function orderSourcesForCycle<T extends { key: string; scope?: string; la
   if (first && isLocalPriority(first) && !second) second = google.find((g) => g !== first);
   const googlePicks = [first, second].filter((g): g is T => Boolean(g));
   const fixed = [...local, ...googlePicks];
-  // المحلية أولًا دائمًا، ثم مصدر Google، ثم الأقدم من الباقي.
-  const remaining = Math.max(0, maxSources - fixed.length);
-  return [...fixed, ...rest.slice(0, remaining)];
+  // المحلية أولًا دائمًا، ثم مصدرا Google، ثم الأقدم من الباقي.
+  // بنرجّع ضعف السقف مش السقف نفسه: المصادر اللي مش مستحقة بتتخطى بعد كده،
+  // فقائمة بحجم السقف بتخلّي الدورة تشغّل ٤ مصادر بدل ١٥ (حصلت ١٦:٠٠).
+  const cap = Math.max(maxSources, fixed.length);
+  return [...fixed, ...rest.slice(0, cap)];
 }
 
 export async function runIngestion(envInput: Env, options: { sourceId?: number; force?: boolean } = {}): Promise<IngestSummary> {

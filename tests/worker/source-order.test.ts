@@ -36,8 +36,9 @@ describe('ترتيب المصادر في الدورة', () => {
     expect(google).toHaveLength(2);
   });
 
-  it('ما بيتجاوزش السقف', () => {
-    expect(orderSourcesForCycle(all, 4)).toHaveLength(4);
+  it('بيرجّع قائمة أطول من السقف عشان المصادر غير المستحقة ما تاخدش مكان غيرها', () => {
+    // الحلقة نفسها بتقطع عند السقف؛ القائمة لازم تفضل كافية بعد تخطي غير المستحق.
+    expect(orderSourcesForCycle(all, 4).length).toBeGreaterThanOrEqual(4);
   });
 
   it('المحلي بيفضل موجود حتى لو السقف صغير', () => {
