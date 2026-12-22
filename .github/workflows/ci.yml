@@ -7,6 +7,9 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -45,15 +48,8 @@ jobs:
       - name: "End-to-end tests (Chrome: every page and control)"
         run: npm run test:e2e
 
-      - name: Upload test reports and screenshots
-        if: always()
-        continue-on-error: true   # حصة تخزين الـartifacts قد تكون ممتلئة؛ لا تُفشل الاختبارات بسببها
-        uses: actions/upload-artifact@v4
-        with:
-          name: test-reports
-          path: artifacts
-          if-no-files-found: warn
-          retention-days: 14
+      # تقارير الاختبار مش بترفع كـActions artifact: تخزينها بياكل من حصة الحساب.
+      # التفاصيل موجودة في لوج التشغيل نفسه.
 
   android:
     name: android (signed APK from secrets)
@@ -83,10 +79,18 @@ jobs:
           APP_VERSION: 1.2.1
         run: ANDROID_SDK="${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}" bash android/build.sh
 
-      - name: Upload APK
-        continue-on-error: true
-        uses: actions/upload-artifact@v4
-        with:
-          name: personal-radar-apk
-          path: android/personal-radar-*.apk
-          retention-days: 30
+      - name: Publish APK as a release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          shopt -s nullglob
+          APKS=(android/personal-radar-*.apk)
+          if [ ${#APKS[@]} -eq 0 ]; then echo "no apk produced; skipping release upload"; exit 0; fi
+          gh release view personal-radar-apk >/dev/null 2>&1 || gh release create personal-radar-apk --title "Personal Radar (latest CI build)" --notes "آخر بناء موقّع من CI." --prerelease
+          for f in "${APKS[@]}"; do gh release upload personal-radar-apk "$f" --clobber; done
+          {
+            echo "### Personal Radar APK"
+            for f in "${APKS[@]}"; do
+              echo "- $(basename "$f"): $(stat -c%s "$f") bytes - SHA-256 $(sha256sum "$f" | cut -d' ' -f1)"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
