@@ -82,6 +82,66 @@ const WEAK_ALIASES = new Set([
   'المدرسه'
 ]);
 
+/**
+ * أسماء الأعمال الفنية بين علامات التنصيص بتتلخبط مع أسماء الأماكن:
+ * «جمهورية زفتى» فيلم، مش خبر من زفتى. بنستبدل اللي بين علامتي التنصيص
+ * بمسافات بنفس الطول، فالمطابقة تتجاهله ومواضع الكلمات ما تتغيّرش.
+ */
+const QUOTE_PAIRS: [string, string][] = [
+  ['\u00AB', '\u00BB'], // «»
+  ['\u201C', '\u201D'], // “”
+  ['\u201E', '\u201C'], // „“
+  ['"', '"'],
+  ['\u2018', '\u2019'], // ‘’
+  ["'", "'"]
+];
+
+export function maskQuotedTitles(text: string): string {
+  let out = '';
+  let i = 0;
+  while (i < text.length) {
+    const pair = QUOTE_PAIRS.find(([open]) => open === text[i]);
+    if (!pair) {
+      out += text[i];
+      i += 1;
+      continue;
+    }
+    const end = text.indexOf(pair[1], i + 1);
+    if (end === -1) {
+      out += text[i];
+      i += 1;
+      continue;
+    }
+    out += ' '.repeat(end - i + 1);
+    i = end + 1;
+  }
+  return out;
+}
+
+/** عناوين «بالصور/فيديو/شاهد» غالبًا محتوى ترفيهي مش خبر خدمي — بتحتاج تحقّق إضافي. */
+const MEDIA_MARKERS = ['بالصور', 'صور', 'صوره', 'فيديو', 'شاهد', 'البوم', 'انفوجرافيك', 'كاريكاتير'];
+
+export function hasMediaMarker(text: string): boolean {
+  const norm = normalizeArabic(text);
+  return MEDIA_MARKERS.some((m) => norm.includes(normalizeArabic(m)));
+}
+
+/** أندية محلية بتدخل الدوري المصري من غير إن اسمها فيه مكان مسجّل. */
+const LOCAL_CLUB_TOKENS = ['غزل المحله', 'بلبيس', 'الاولمبي', 'اوليمبي المحله', 'نجوم المحله', 'مصر للمقاصه', 'امل المحله'];
+
+export function hasLocalClubToken(text: string): boolean {
+  const norm = normalizeArabic(text);
+  return LOCAL_CLUB_TOKENS.some((t) => norm.includes(normalizeArabic(t)));
+}
+
+/** كلمات بتقول إن الخبر من قسم رياضة حتى لو المصدر عام. */
+const SPORTS_MARKERS = ['مباراه', 'الدوري', 'بث مباشر', 'تشكيل', 'لاعب', 'لاعبين', 'هداف', 'ملعب', 'الفريق', 'كوره', 'صفقه', 'انتقال'];
+
+export function hasSportsMarker(text: string): boolean {
+  const norm = normalizeArabic(text);
+  return SPORTS_MARKERS.some((m) => norm.includes(normalizeArabic(m)));
+}
+
 export function parseAliases(raw: string | null): string[] {
   if (!raw) return [];
   try {
@@ -99,7 +159,7 @@ export function loadLocations(db: D1Database): Promise<LocationRow[]> {
     .then((r) => r.results ?? []);
 }
 
-interface PreparedLocation {
+export interface PreparedLocation {
   row: LocationRow;
   needles: { text: string; original: string }[];
 }
@@ -222,4 +282,62 @@ export function classifyCategory(text: string): string | null {
 
 export function categoryLabel(key: string | null | undefined): string {
   return CATEGORIES.find((c) => c.key === key)?.label ?? 'غير مصنف';
+}
+
+export interface GeoDecision {
+  geoScope: 'mahalla' | 'gharbia' | 'egypt' | 'other';
+  matches: GeoMatch[];
+  /** خبر رياضة من موقع عام من غير أي فريق محلي: ما يتخزنش أصلًا. */
+  drop: boolean;
+}
+
+/**
+ * قرار النطاق الجغرافي لمنشور واحد، مجمّع في مكان واحد عشان يبقى قابل
+ * للاختبار وإعادة التشغيل على بيانات محفوظة.
+ */
+/** علامات خدمية بتخلي عنوان «بالصور/فيديو» خبر محلي حقيقي مش محتوى ترفيهي. */
+const LOCAL_SERVICE_MARKERS = [
+  'ازاله', 'ضبط', 'حمله', 'قرار', 'محافظ', 'مديريه', 'مدرسه', 'مستشفي', 'وحده محليه',
+  'طريق', 'مياه', 'صرف', 'كهرباء', 'تموين', 'مجلس المدينه', 'شكوي', 'مشروع', 'افتتاح',
+  'تطوير', 'رصف', 'انقطاع', 'اسعاف', 'مركز المدينه'
+];
+
+export function hasLocalServiceMarker(text: string): boolean {
+  const norm = normalizeArabic(text);
+  return LOCAL_SERVICE_MARKERS.some((m) => norm.includes(normalizeArabic(m)));
+}
+
+export function resolveItemGeo(args: {
+  title: string;
+  excerpt: string | null;
+  prepared: PreparedLocation[];
+  sourceScope: string;
+  category: string | null;
+}): GeoDecision {
+  const maskedTitle = maskQuotedTitles(args.title);
+  const titleMatches = matchLocations(maskedTitle, args.prepared);
+  const allowExcerpt = !hasMediaMarker(args.title);
+  const rawMatches =
+    titleMatches.length || !allowExcerpt ? titleMatches : excerptLocationMatches(args.excerpt, args.prepared);
+  let matches = isWestBankText(`${args.title} ${args.excerpt ?? ''}`)
+    ? rawMatches.filter((m) => m.scope !== 'gharbia')
+    : rawMatches;
+  // عنوان «صور/فيديو/شاهد» ما يتحسبش محلي غير لو معاه علامة خدمية أو نادي محلي:
+  // «٢٥ صورة من أعمال محمد منير.. جمهورية زفتى والمصير» مش خبر من زفتى.
+  const localSource = args.sourceScope === 'mahalla' || args.sourceScope === 'gharbia';
+  if (hasMediaMarker(args.title) && !localSource) {
+    const strongLocal =
+      (hasLocalClubToken(maskedTitle) || hasLocalServiceMarker(maskedTitle)) &&
+      titleMatches.some((m) => m.scope === 'mahalla' || m.scope === 'gharbia');
+    if (!strongLocal) matches = matches.filter((m) => m.scope !== 'mahalla' && m.scope !== 'gharbia');
+  }
+  if (args.category === 'sports') {
+    const localInTitle =
+      titleMatches.some((m) => m.scope === 'mahalla' || m.scope === 'gharbia') || hasLocalClubToken(maskedTitle);
+    if (!localInTitle) {
+      if (!localSource && hasSportsMarker(args.title)) return { geoScope: 'other', matches: [], drop: true };
+      matches = matches.filter((m) => m.scope !== 'mahalla' && m.scope !== 'gharbia');
+    }
+  }
+  return { geoScope: resolveGeoScope(matches, args.title), matches, drop: false };
 }
