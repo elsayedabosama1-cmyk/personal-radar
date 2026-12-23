@@ -206,12 +206,15 @@ export function orderSourcesForCycle<T extends { key: string; scope?: string; la
   const local = all.filter((s) => isLocalPriority(s) && !isGoogle(s)).sort(byAge);
   const google = all.filter(isGoogle).sort(byAge);
   const rest = all.filter((s) => !isLocalPriority(s) && !isGoogle(s)).sort(byAge);
-  // مصدران Google في الدورة، بشرط إن واحد منهم محلي (قرار المالك ٢٢ ديسمبر).
-  const first = google[0];
-  let second = google.find((g) => g !== first && isLocalPriority(g));
-  if (first && isLocalPriority(first) && !second) second = google.find((g) => g !== first);
-  const googlePicks = [first, second].filter((g): g is T => Boolean(g));
-  const fixed = [...local, ...googlePicks];
+  // مصدر Google واحد في الدورة (رجوع عن قاعدة المصدرين ٢٣ ديسمبر: نسبة الأخطاء
+  // وصلت ٧٢٪ مقابل ٤٤٪ قبلها). الاختيار عادل: الأقدم تشغيلًا، والمحلي منه
+  // بياخد الأولوية عند التقارب.
+  const nextGoogle = google.slice().sort((a, b) => {
+    const byRun = byAge(a, b);
+    if (byRun !== 0) return byRun;
+    return Number(isLocalPriority(b)) - Number(isLocalPriority(a));
+  })[0];
+  const fixed = nextGoogle ? [...local, nextGoogle] : local;
   // المحلية أولًا دائمًا، ثم مصدرا Google، ثم الأقدم من الباقي.
   // بنرجّع ضعف السقف مش السقف نفسه: المصادر اللي مش مستحقة بتتخطى بعد كده،
   // فقائمة بحجم السقف بتخلّي الدورة تشغّل ٤ مصادر بدل ١٥ (حصلت ١٦:٠٠).

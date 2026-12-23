@@ -20,20 +20,17 @@ describe('ترتيب المصادر في الدورة', () => {
     expect(localIdx).toBeLessThan(ordered.indexOf('vetogate'));
   });
 
-  it('مصدران Google في الدورة، وواحد منهم محلي', () => {
+  it('مصدر Google واحد بس في الدورة، وهو الأقدم تشغيلًا', () => {
     const ordered = orderSourcesForCycle(all, 15).map((s) => s.key);
     const google = ordered.filter((k) => k.startsWith('gnews-'));
-    expect(google).toHaveLength(2);
-    expect(google).toContain('gnews-gharbia');
-    expect(google).toContain('gnews-mahalla');
+    expect(google).toEqual(['gnews-gharbia']);
   });
 
   it('لو فيه مصدر محلي Google أقدم، هو أول واحد بيتاخد', () => {
     const rows = [src('gnews-ghazl', 'mahalla', '2026-12-22T09:00:00Z', 8), ...all];
     const ordered = orderSourcesForCycle(rows, 15).map((k) => k.key);
     const google = ordered.filter((k) => k.startsWith('gnews-'));
-    expect(google[0]).toBe('gnews-ghazl');
-    expect(google).toHaveLength(2);
+    expect(google).toEqual(['gnews-ghazl']);
   });
 
   it('بيرجّع قائمة أطول من السقف عشان المصادر غير المستحقة ما تاخدش مكان غيرها', () => {
