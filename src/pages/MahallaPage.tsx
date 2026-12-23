@@ -98,7 +98,11 @@ export default function MahallaPage() {
           ))}
         </select>
         <span className="label">
-          {tab === 'pulse' ? `قضايا المحلة: ${visible.length}` : `${TABS.find((t) => t.key === tab)?.label}: ${visible.length}`}
+          {category
+            ? `قضايا ${categoryLabel(category)}: ${visible.length}`
+            : tab === 'pulse'
+              ? `قضايا المحلة: ${visible.length}`
+              : `${TABS.find((t) => t.key === tab)?.label}: ${visible.length}`}
         </span>
       </div>
 
