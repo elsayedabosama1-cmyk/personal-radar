@@ -24,24 +24,37 @@ function fakeEnv(settings: Record<string, string>) {
   return { env, executed };
 }
 
-describe('الرجوع من الإيقاف المؤقت المجدول', () => {
-  it('ما بيعملش حاجة قبل ميعاد الرجوع', async () => {
+describe('الإيقاف المؤقت المجدول للمصادر', () => {
+  it('ما بيعملش حاجة قبل بداية النافذة', async () => {
     const { env, executed } = fakeEnv({
       'sources.paused_keys': 'radarmisr,cairo24',
-      'sources.paused_until': '2099-01-01T00:00:00Z'
+      'sources.paused_from': '2099-01-01T00:00:00Z',
+      'sources.paused_until': '2099-01-02T00:00:00Z'
     });
     expect(await restorePausedSources(env)).toEqual([]);
     expect(executed).toHaveLength(0);
   });
 
-  it('بيفعّل المصادر ويمسح صفوف الإيقاف بعد الميعاد', async () => {
+  it('جوه النافذة بيتأكد إنهم متوقفين', async () => {
+    const { env, executed } = fakeEnv({
+      'sources.paused_keys': 'radarmisr,cairo24',
+      'sources.paused_from': '2020-01-01T00:00:00Z',
+      'sources.paused_until': '2099-01-01T00:00:00Z'
+    });
+    expect(await restorePausedSources(env)).toEqual([]);
+    expect(executed.filter((sql) => sql.includes('enabled = 0'))).toHaveLength(2);
+    expect(executed.some((sql) => sql.startsWith('DELETE'))).toBe(false);
+  });
+
+  it('بعد النافذة بيفعّل المصادر ويمسح صفوف الإيقاف', async () => {
     const { env, executed } = fakeEnv({
       'sources.paused_keys': 'radarmisr,cairo24,vetogate',
-      'sources.paused_until': '2020-01-01T00:00:00Z'
+      'sources.paused_from': '2020-01-01T00:00:00Z',
+      'sources.paused_until': '2020-01-02T00:00:00Z'
     });
     const restored = await restorePausedSources(env);
     expect(restored).toEqual(['radarmisr', 'cairo24', 'vetogate']);
-    expect(executed.filter((sql) => sql.startsWith('UPDATE sources'))).toHaveLength(3);
+    expect(executed.filter((sql) => sql.includes('enabled = 1'))).toHaveLength(3);
     expect(executed.some((sql) => sql.startsWith('DELETE FROM user_settings'))).toBe(true);
   });
 
