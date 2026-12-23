@@ -209,6 +209,9 @@ export async function runIngestion(envInput: Env, options: { sourceId?: number; 
   if (lean) {
     console.warn(`write-budget: وضع خفيف — استُهلك ${budget.used} من ${budget.limit} صف اليوم؛ الرصد مستمر والتحليل المؤجَّل متوقف`);
   }
+  // الرجوع من أي إيقاف مؤقت مجدول قبل اختيار المصادر (الإيقاف المؤقت بيستخدم enabled=0).
+  const restoredSources = await restorePausedSources(env);
+  if (restoredSources.length) console.log(`sources: رجع شغال بعد إيقاف مجدول — ${restoredSources.join(', ')}`);
   const settings = await getSettings(env);
   const maxItems = Number(settings.get('sources.max_items_per_run') ?? '40');
   // حد الطلبات الفرعية لكل تنفيذ Worker (٥٠ في الخطة المجانية) يفرض عدم تشغيل كل المصادر في دورة واحدة.
