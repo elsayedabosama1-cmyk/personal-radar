@@ -7,7 +7,7 @@ import { collectTelegram } from './telegram';
 import { canonicalUrl, sha256Hex, truncate , unwrapRedirectUrl } from '../lib/text';
 import { nowIso , sanitizePublishedAt } from '../lib/time';
 import { classifyCategory, loadLocations, prepareLocations, resolveItemGeo } from '../analysis/geo';
-import { assignPendingItems } from '../analysis/cluster';
+import { assignPendingItems, resolveGenericTokens } from '../analysis/cluster';
 import { loadLastSnapshotTimes, readTrendSettings, refreshTrend, type TrendResult } from '../analysis/trend';
 import { evaluateAlerts } from '../analysis/alerts';
 import { computeTopicInsights } from '../analysis/insights';
@@ -343,9 +343,14 @@ export async function runIngestion(envInput: Env, options: { sourceId?: number; 
   }
 
   setPhase('cluster');
+  // الكلمات الشائعة بتتحسب مرة كل ٢٤ ساعة: قوالب «سعر X اليوم» مش دليل على نفس الحدث.
+  const genericTokens = await resolveGenericTokens(env);
   const assign = await assignPendingItems(env, {
-    threshold: Number(settings.get('cluster.similarity_threshold') ?? '0.42'),
-    windowHours: Number(settings.get('cluster.window_hours') ?? '72')
+    threshold: Number(settings.get('cluster.similarity_threshold') ?? '0.55'),
+    windowHours: Number(settings.get('cluster.window_hours') ?? '72'),
+    topicPoolLimit: Number(settings.get('cluster.topic_pool_limit') ?? '800'),
+    maxAgeHours: Number(settings.get('cluster.match_max_age_hours') ?? '48'),
+    genericTokens
   });
 
   const trendCfg = readTrendSettings(settings);

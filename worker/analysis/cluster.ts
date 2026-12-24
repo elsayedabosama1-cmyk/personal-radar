@@ -30,6 +30,9 @@ export interface TopicAggregate {
 export interface Profile {
   tokens: Set<string>;
   keywords: string[];
+  /** كلمات العنوان وحده: أدق إشارة على إن المصدرين بيتكلموا عن نفس الحدث. */
+  titleTokens: string[];
+  titleSet: Set<string>;
   locationIds: number[];
   category: string | null;
   geoScope: string;
@@ -58,9 +61,12 @@ export function parseKeywords(raw: string | null): string[] {
 export function buildProfile(item: Pick<ItemRow, 'title' | 'excerpt' | 'body' | 'locations_json' | 'category' | 'geo_scope'>): Profile {
   const text = `${item.title} ${item.excerpt ?? ''} ${truncate(item.body ?? '', 1200)}`;
   const tokens = new Set(uniqueTokens(text));
+  const titleTokens = uniqueTokens(item.title);
   return {
     tokens,
     keywords: Array.from(tokens).slice(0, 18),
+    titleTokens,
+    titleSet: new Set(titleTokens),
     locationIds: parseLocations(item.locations_json).map((l) => l.id),
     category: item.category,
     geoScope: item.geo_scope ?? 'other'
@@ -73,37 +79,76 @@ export interface MatchResult {
   reason: string;
 }
 
-/** التشابه النصي وحده لا يكفي: لازم مرساة (مكان مشترك أو كلمتان مفتاحيتان). */
-export function findBestTopic(profile: Profile, topics: TopicAggregate[], windowHours: number, threshold: number): MatchResult {
+export interface MatchOptions {
+  /** أقصى عمر للقضية عشان تقبل إلحاق. الـtimeScore القديم كان بيقصّها عند ~٩ ساعات من غير ما حد يقصد. */
+  maxAgeHours?: number;
+  /** كلمات شائعة في عناوين آخر أيام: مشهورة في القوالب اليومية ومش دليل على نفس الحدث. */
+  genericTokens?: Set<string>;
+  /** أقل عدد كلمات مشتركة في العنوان ومش شائعة. */
+  minSharedDistinctive?: number;
+}
+
+/** التشابه النصي وحده لا يكفي: لازم مرساة (مكان مشترك أو عنوان قريب أو كلمتان مفتاحيتان). */
+export function findBestTopic(
+  profile: Profile,
+  topics: TopicAggregate[],
+  windowHours: number,
+  threshold: number,
+  options: MatchOptions = {}
+): MatchResult {
+  const maxAgeHours = options.maxAgeHours ?? Math.min(48, windowHours);
+  const genericTokens = options.genericTokens ?? new Set<string>();
+  const minSharedDistinctive = options.minSharedDistinctive ?? 2;
   let best: MatchResult = { topicId: null, score: 0, reason: 'no_candidate' };
   const now = Date.now();
 
   for (const topic of topics) {
     const topicKeywords = new Set(parseKeywords(topic.keywords_json));
+    const topicTitleSet = new Set(uniqueTokens(topic.title));
     const topicLocations = new Set<number>();
     if (topic.primary_location_id) topicLocations.add(topic.primary_location_id);
 
+    const ageHours = Math.abs(now - new Date(topic.last_activity_at).getTime()) / 3600_000;
+    if (ageHours > maxAgeHours) continue;
+
     const sharedKeywords = profile.keywords.filter((k) => topicKeywords.has(k));
     const sharedLocations = profile.locationIds.filter((id) => topicLocations.has(id));
-    const titleSimilarity = jaccard(profile.tokens, new Set(uniqueTokens(topic.title)));
-    // المرساة: مكان مشترك، أو تشابه عنوان قوي (نفس صياغة الخبر عبر مصادر مختلفة)،
-    // أو ثلاث كلمات مفتاحية مشتركة. التشابه النصي الضعيف وحده لا يكفي.
-    const anchor = sharedLocations.length > 0 || titleSimilarity >= 0.55 || sharedKeywords.length >= 3;
-    if (!anchor) continue;
+    // مكانان مختلفان يعني حدثان مختلفان: ما نضمّش حادثة في قرية لحادثة في قرية تانية.
+    if (profile.locationIds.length > 0 && topicLocations.size > 0 && sharedLocations.length === 0) continue;
 
-    const kwScore = jaccard(profile.tokens, topicKeywords);
+    // التشابه بين العنوانين، مش بين نص المنشور كله وعنوان القضية: الخبر الطويل
+    // كان بيخفّف التشابه فيفشل حتى لما يكون نفس الخبر حرفيًا.
+    const titleSimilarity = jaccard(profile.titleSet, topicTitleSet);
+    const distinctive = profile.titleTokens.filter((t) => topicTitleSet.has(t) && !genericTokens.has(t));
+
+    // قضية مربوطة بمكان والمنشور مش مثبت فيها المكان: نحتاج تشابه عنوان قوي،
+    // مهما كانت الكلمات المفتاحية المشتركة.
+    if (topicLocations.size > 0 && sharedLocations.length === 0 && titleSimilarity < 0.55) continue;
+
+    const anchorBar = topicLocations.size > 0 && sharedLocations.length === 0 ? 0.55 : 0.4;
+    const anchor = sharedLocations.length > 0 || titleSimilarity >= anchorBar || sharedKeywords.length >= 2;
+    if (!anchor) continue;
+    // قالب واحد وموضوع مختلف (أسعار عملات، مباريات مختلفة) بيتشابه في العنوان
+    // من غير ما يشترك في كلمة مميزة واحدة.
+    if (distinctive.length < minSharedDistinctive) continue;
+
+    const kwScore =
+      profile.keywords.length > 0 && topicKeywords.size > 0
+        ? sharedKeywords.length / Math.min(profile.keywords.length, topicKeywords.size)
+        : 0;
     const locScore =
       profile.locationIds.length > 0 && topicLocations.size > 0
         ? sharedLocations.length / Math.min(profile.locationIds.length, topicLocations.size)
         : 0;
-    const titleScore = jaccard(new Set(uniqueTokens(profile.keywords.join(' '))), new Set(uniqueTokens(topic.title)));
-    const ageHours = Math.abs(now - new Date(topic.last_activity_at).getTime()) / 3600_000;
-    const timeScore = Math.max(0, 1 - ageHours / windowHours);
     const categoryPenalty = profile.category && topic.category && profile.category !== topic.category ? 0.15 : 0;
 
-    const score = Number((0.45 * kwScore + 0.25 * locScore + 0.15 * titleScore + 0.15 * timeScore - categoryPenalty).toFixed(4));
+    const score = Number((0.6 * titleSimilarity + 0.3 * kwScore + 0.1 * locScore - categoryPenalty).toFixed(4));
     if (score > best.score) {
-      best = { topicId: topic.id, score, reason: `kw=${sharedKeywords.length},loc=${sharedLocations.length},score=${score}` };
+      best = {
+        topicId: topic.id,
+        score,
+        reason: `kw=${sharedKeywords.length},loc=${sharedLocations.length},title=${titleSimilarity.toFixed(2)},score=${score}`
+      };
     }
   }
 
@@ -137,11 +182,73 @@ export interface AssignResult {
   attached: number;
 }
 
+const GENERIC_CACHE_KEY = 'cluster.generic_tokens';
+const GENERIC_MAX_AGE_HOURS = 24;
+const GENERIC_SAMPLE_SIZE = 5000;
+
+/**
+ * كلمات شائعة في عناوين آخر ٧ أيام، تتحسب مرة كل ٢٤ ساعة وتتخزن في user_settings.
+ * السبب: قوالب «سعر X اليوم» و«موعد مباراة Y» بتشترك في كل كلمة ما عدا اسم الموضوع،
+ * فالكلمات الشائعة لوحدها مش دليل إن الخبرين حدث واحد.
+ */
+export async function resolveGenericTokens(env: Env, opts: { maxAgeHours?: number } = {}): Promise<Set<string>> {
+  const maxAge = opts.maxAgeHours ?? GENERIC_MAX_AGE_HOURS;
+  let cached: { at?: string; tokens?: string[] } | null = null;
+  try {
+    const row = await env.DB.prepare('SELECT value FROM user_settings WHERE key = ?')
+      .bind(GENERIC_CACHE_KEY)
+      .first<{ value: string }>();
+    if (row?.value) cached = JSON.parse(row.value) as { at?: string; tokens?: string[] };
+  } catch {
+    cached = null;
+  }
+
+  const cachedAt = cached?.at ? new Date(cached.at).getTime() : 0;
+  const fresh = Number.isFinite(cachedAt) && Date.now() - cachedAt < maxAge * 3600_000;
+  if (fresh && Array.isArray(cached?.tokens)) return new Set(cached.tokens);
+
+  try {
+    const rows = await env.DB.prepare('SELECT title FROM collected_items WHERE collected_at >= ? LIMIT ?')
+      .bind(hoursAgoIso(7 * 24), GENERIC_SAMPLE_SIZE)
+      .all<{ title: string }>();
+    const titles = (rows.results ?? []).map((row) => row.title);
+    if (titles.length < 50) return new Set(cached?.tokens ?? []);
+
+    const df = new Map<string, number>();
+    for (const title of titles) {
+      for (const token of new Set(uniqueTokens(title))) df.set(token, (df.get(token) ?? 0) + 1);
+    }
+    const minCount = Math.max(12, Math.ceil(titles.length * 0.012));
+    const tokens = Array.from(df.entries())
+      .filter(([, count]) => count >= minCount)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 400)
+      .map(([token]) => token);
+
+    await env.DB.prepare(
+      'INSERT INTO user_settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at'
+    )
+      .bind(GENERIC_CACHE_KEY, JSON.stringify({ at: nowIso(), tokens }), nowIso())
+      .run();
+    return new Set(tokens);
+  } catch {
+    return new Set(cached?.tokens ?? []);
+  }
+}
+
 export async function assignPendingItems(
   env: Env,
-  opts: { threshold: number; windowHours: number; limit?: number }
+  opts: {
+    threshold: number;
+    windowHours: number;
+    limit?: number;
+    topicPoolLimit?: number;
+    maxAgeHours?: number;
+    genericTokens?: Set<string>;
+  }
 ): Promise<AssignResult> {
   const limit = opts.limit ?? 120;
+  const topicPoolLimit = opts.topicPoolLimit ?? 800;
   const items = await env.DB.prepare(
     `SELECT id, source_id, title, excerpt, body, published_at, collected_at, locations_json, category, geo_scope
        FROM collected_items WHERE processing_status = 'pending'
@@ -155,9 +262,10 @@ export async function assignPendingItems(
 
   const topicRows = await env.DB.prepare(
     `SELECT id, title, keywords_json, primary_location_id, category, geo_scope, last_activity_at
-       FROM topics WHERE status = 'open' AND last_activity_at >= ? LIMIT 400`
+       FROM topics WHERE status = 'open' AND last_activity_at >= ?
+      ORDER BY last_activity_at DESC LIMIT ?`
   )
-    .bind(hoursAgoIso(opts.windowHours))
+    .bind(hoursAgoIso(opts.windowHours), topicPoolLimit)
     .all<TopicAggregate>();
 
   const topics = topicRows.results ?? [];
@@ -171,7 +279,10 @@ export async function assignPendingItems(
 
   for (const item of rows) {
     const profile = buildProfile(item);
-    const match = findBestTopic(profile, topics, opts.windowHours, opts.threshold);
+    const match = findBestTopic(profile, topics, opts.windowHours, opts.threshold, {
+      maxAgeHours: opts.maxAgeHours,
+      genericTokens: opts.genericTokens
+    });
     const activity = item.published_at ?? item.collected_at;
     const locations = parseLocations(item.locations_json);
 
