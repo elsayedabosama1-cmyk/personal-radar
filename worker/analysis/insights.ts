@@ -56,17 +56,60 @@ export async function computeTopicInsights(
       }
     }
 
-    const geoLabel = topic.geo_scope === 'mahalla' ? 'المحلة الكبرى' : topic.geo_scope === 'gharbia' ? 'الغربية' : topic.geo_scope === 'egypt' ? 'مصر' : 'غير محدد';
-    const summary = [
-      `قضية مرصودة من ${topic.item_count} منشورًا عبر ${topic.source_count} مصدرًا.`,
-      `النطاق الجغرافي: ${geoLabel}.`,
-      `التصنيف: ${categoryLabel(topic.category)}.`,
-      `اتجاه النقاش (تقدير آلي): ${direction.label} بثقة ${Math.round(direction.confidence * 100)}%.`,
-      'الملخص تقديري ويحتاج مراجعة بشرية قبل الاعتماد عليه.'
-    ].join(' ');
+    const summary = buildTopicInsightsSummary({
+      itemCount: topic.item_count,
+      sourceCount: topic.source_count,
+      geoScope: topic.geo_scope,
+      category: topic.category,
+      direction
+    });
     return { label: direction.label, score: direction.score, confidence: direction.confidence, summary };
   }
   return null;
+}
+
+
+/** نص الملخص الموحّد: مستخدم في المسار العادي وفي مسار القضية المولودة للتو. */
+export function buildTopicInsightsSummary(input: {
+  itemCount: number;
+  sourceCount: number;
+  geoScope: string | null;
+  category: string | null;
+  direction: { label: string; confidence: number };
+}): string {
+  const geoLabel = input.geoScope === 'mahalla' ? 'المحلة الكبرى' : input.geoScope === 'gharbia' ? 'الغربية' : input.geoScope === 'egypt' ? 'مصر' : 'غير محدد';
+  return [
+    `قضية مرصودة من ${input.itemCount} منشورًا عبر ${input.sourceCount} مصدرًا.`,
+    `النطاق الجغرافي: ${geoLabel}.`,
+    `التصنيف: ${categoryLabel(input.category)}.`,
+    `اتجاه النقاش (تقدير آلي): ${input.direction.label} بثقة ${Math.round(input.direction.confidence * 100)}%.`,
+    'الملخص تقديري ويحتاج مراجعة بشرية قبل الاعتماد عليه.'
+  ].join(' ');
+}
+
+/**
+ * اتجاه النقاش والملخص لقضية اتولدت للتو بمنشور واحد: نفس قيم computeTopicInsights
+ * من غير قراءات قاعدة، عشان تتكتب في نفس سطر الـINSERT.
+ */
+export function freshTopicInsights(input: {
+  title: string;
+  excerpt: string | null;
+  geoScope: string | null;
+  category: string | null;
+}): TopicInsights {
+  const direction = estimateDirection([`${input.title}. ${input.excerpt ?? ''}`]);
+  return {
+    label: direction.label,
+    score: direction.score,
+    confidence: direction.confidence,
+    summary: buildTopicInsightsSummary({
+      itemCount: 1,
+      sourceCount: 1,
+      geoScope: input.geoScope,
+      category: input.category,
+      direction
+    })
+  };
 }
 
 /** هل حان وقت استخراج ادعاءات جديدة لهذه القضية؟ */

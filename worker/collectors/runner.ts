@@ -345,15 +345,19 @@ export async function runIngestion(envInput: Env, options: { sourceId?: number; 
   setPhase('cluster');
   // الكلمات الشائعة بتتحسب مرة كل ٢٤ ساعة: قوالب «سعر X اليوم» مش دليل على نفس الحدث.
   const genericTokens = await resolveGenericTokens(env);
+  const trendCfg = readTrendSettings(settings);
   const assign = await assignPendingItems(env, {
     threshold: Number(settings.get('cluster.similarity_threshold') ?? '0.55'),
     windowHours: Number(settings.get('cluster.window_hours') ?? '72'),
     topicPoolLimit: Number(settings.get('cluster.topic_pool_limit') ?? '800'),
     maxAgeHours: Number(settings.get('cluster.match_max_age_hours') ?? '48'),
-    genericTokens
+    genericTokens,
+    trendSettings: trendCfg,
+    lean
   });
-
-  const trendCfg = readTrendSettings(settings);
+  // القضايا دي اتكتب لها ترندها واتجاهها في نفس سطر الـINSERT، فمفيش داعي
+  // نقراها من القاعدة ونكتب عليها نفس القيم تاني في نفس الدورة.
+  const freshTopicIds = new Set(assign.freshTopicIds);
   const touched = await env.DB.prepare(
     `SELECT DISTINCT topic_id FROM topic_items WHERE added_at >= ?`
   )
@@ -369,6 +373,7 @@ export async function runIngestion(envInput: Env, options: { sourceId?: number; 
   const claimIntervalHours = Number(settings.get('claims.extract_interval_hours') ?? '6');
   const trendByTopic = new Map<number, TrendResult>();
   for (const topicId of touchedIds) {
+    if (freshTopicIds.has(topicId)) continue;
     const trend = await refreshTrend(env, topicId, trendCfg, {
       lastSnapshotAt: lastSnapshots.get(topicId) ?? null,
       snapshotIntervalMinutes,
@@ -379,6 +384,7 @@ export async function runIngestion(envInput: Env, options: { sourceId?: number; 
   }
   setPhase('insights');
   for (const topicId of touchedIds) {
+    if (freshTopicIds.has(topicId)) continue;
     const trend = trendByTopic.get(topicId);
     const insights = lean ? null : await computeTopicInsights(env, topicId, { claimIntervalHours });
     if (!trend && !insights) continue;

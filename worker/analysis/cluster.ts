@@ -3,6 +3,8 @@ import { jaccard, sha256Hex, slugify, truncate, uniqueTokens } from '../lib/text
 import { hoursAgoIso, nowIso } from '../lib/time';
 import type { GeoMatch } from './geo';
 import { categoryLabel } from './geo';
+import { freshTopicInsights } from './insights';
+import { freshTopicTrend, type TrendSettings } from './trend';
 
 export interface ItemRow {
   id: number;
@@ -15,6 +17,7 @@ export interface ItemRow {
   locations_json: string | null;
   category: string | null;
   geo_scope: string | null;
+  engagement_json?: string | null;
 }
 
 export interface TopicAggregate {
@@ -180,6 +183,8 @@ export interface AssignResult {
   processed: number;
   created: number;
   attached: number;
+  /** قضايا اتولدت في الدورة دي بمنشور واحد وقيم ترندها/اتجاهها اتكتبت في الـINSERT. */
+  freshTopicIds: number[];
 }
 
 const GENERIC_CACHE_KEY = 'cluster.generic_tokens';
@@ -245,12 +250,14 @@ export async function assignPendingItems(
     topicPoolLimit?: number;
     maxAgeHours?: number;
     genericTokens?: Set<string>;
+    trendSettings?: TrendSettings;
+    lean?: boolean;
   }
 ): Promise<AssignResult> {
   const limit = opts.limit ?? 120;
   const topicPoolLimit = opts.topicPoolLimit ?? 800;
   const items = await env.DB.prepare(
-    `SELECT id, source_id, title, excerpt, body, published_at, collected_at, locations_json, category, geo_scope
+    `SELECT id, source_id, title, excerpt, body, published_at, collected_at, locations_json, category, geo_scope, engagement_json
        FROM collected_items WHERE processing_status = 'pending'
       ORDER BY COALESCE(published_at, collected_at) ASC LIMIT ?`
   )
@@ -258,7 +265,7 @@ export async function assignPendingItems(
     .all<ItemRow>();
 
   const rows = items.results ?? [];
-  if (rows.length === 0) return { processed: 0, created: 0, attached: 0 };
+  if (rows.length === 0) return { processed: 0, created: 0, attached: 0, freshTopicIds: [] };
 
   const topicRows = await env.DB.prepare(
     `SELECT id, title, keywords_json, primary_location_id, category, geo_scope, last_activity_at
@@ -276,6 +283,7 @@ export async function assignPendingItems(
   const pendingUpdates = new Map<number, { keywords: Set<string> | null; activity: string; geoScope: string | null; category: string | null; locationId: number | null; createdHere: boolean; extraAttaches: number }>();
   let created = 0;
   let attached = 0;
+  const freshCandidates = new Set<number>();
 
   for (const item of rows) {
     const profile = buildProfile(item);
@@ -318,11 +326,30 @@ export async function assignPendingItems(
 
     const slug = await topicSlug(item.title, String(item.id));
     const geoLabel = locations[0]?.name ?? (profile.geoScope === 'egypt' ? 'مصر' : null);
-    const summary = buildTopicSummary(1, 1, categoryLabel(item.category), geoLabel);
+    // القضية الجديدة بتتكتب مرة واحدة: قيم الترند والاتجاه بتتحسب هنا بنفس معادلات
+    // الدورة، فمفيش UPDATE بعدها بيعيد كتابة نفس الصف بقيم محسوبة للتو.
+    const trend = opts.trendSettings
+      ? freshTopicTrend(
+          { geoScope: profile.geoScope, activityIso: activity, sourceCount: 1, engagementTotal: engagementTotal(item) },
+          opts.trendSettings
+        )
+      : null;
+    const insights =
+      trend && !opts.lean
+        ? freshTopicInsights({
+            title: item.title,
+            excerpt: item.excerpt ?? null,
+            geoScope: profile.geoScope,
+            category: item.category
+          })
+        : null;
+    const summary = insights?.summary ?? buildTopicSummary(1, 1, categoryLabel(item.category), geoLabel);
+    const confidence = insights?.confidence ?? 0.35;
     const inserted = await env.DB.prepare(
       `INSERT INTO topics (slug, title, summary, category, geo_scope, primary_location_id, keywords_json,
-        item_count, source_count, first_seen_at, last_activity_at, confidence)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 1, 1, ?, ?, 0.35)`
+        item_count, source_count, first_seen_at, last_activity_at, confidence,
+        trend_score, trend_state, sentiment_label, sentiment_score)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 1, 1, ?, ?, ?, ?, ?, ?, ?)`
     )
       .bind(
         slug,
@@ -333,11 +360,17 @@ export async function assignPendingItems(
         locations[0]?.id ?? null,
         JSON.stringify(profile.keywords),
         activity,
-        activity
+        activity,
+        confidence,
+        trend?.score ?? 0,
+        trend?.state ?? 'monitoring',
+        insights?.label ?? null,
+        insights?.score ?? null
       )
       .run();
 
     const newId = Number(inserted.meta.last_row_id);
+    if (trend) freshCandidates.add(newId);
     await env.DB.prepare('INSERT OR IGNORE INTO topic_items (topic_id, item_id, similarity, added_by) VALUES (?, ?, 1, ?)')
       .bind(newId, item.id, 'auto')
       .run();
@@ -396,5 +429,17 @@ export async function assignPendingItems(
       .run();
   }
 
-  return { processed: rows.length, created, attached };
+  const freshTopicIds = Array.from(freshCandidates).filter((id) => (pendingUpdates.get(id)?.extraAttaches ?? 0) === 0);
+  return { processed: rows.length, created, attached, freshTopicIds };
+}
+
+/** إجمالي التفاعل المخزّن على المنشور، لو موجود. */
+function engagementTotal(item: ItemRow): number {
+  if (!item.engagement_json) return 0;
+  try {
+    const parsed = JSON.parse(item.engagement_json) as { total?: number };
+    return typeof parsed.total === 'number' && Number.isFinite(parsed.total) ? parsed.total : 0;
+  } catch {
+    return 0;
+  }
 }

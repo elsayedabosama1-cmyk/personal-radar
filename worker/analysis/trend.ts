@@ -82,25 +82,6 @@ export async function computeTrend(env: Env, topicId: number, cfg: TrendSettings
   const geoRelevance = topic.geo_scope === 'mahalla' ? 1 : topic.geo_scope === 'gharbia' ? 0.7 : topic.geo_scope === 'egypt' ? 0.4 : 0.15;
   const diversity = Math.min(1, sources / 4);
 
-  const signalScore = Math.min(1, signals / 12);
-  const velocityScore = Math.min(1, velocity / 0.6);
-  const accelScore = Math.max(0, Math.min(1, acceleration / 0.4));
-  const engagementScore = Math.min(1, engagement / 20000);
-
-  const score = Number(
-    (
-      100 *
-      (0.28 * signalScore + 0.2 * velocityScore + 0.18 * accelScore + 0.14 * diversity + 0.1 * geoRelevance + 0.06 * recency + 0.04 * engagementScore)
-    ).toFixed(1)
-  );
-
-  let state: TrendResult['state'] = 'monitoring';
-  if (signals === 0) state = 'declining';
-  else if (score >= cfg.highActivity) state = 'high_activity';
-  else if (score >= cfg.fastGrowth) state = 'fast_growth';
-  else if (score >= cfg.rising) state = 'rising';
-  else if (score < cfg.declining) state = 'declining';
-
   const components: TrendComponents = {
     signal_count: signals,
     prev_signal_count: prevSignals,
@@ -113,7 +94,75 @@ export async function computeTrend(env: Env, topicId: number, cfg: TrendSettings
     diversity: Number(diversity.toFixed(2))
   };
 
+  return scoreTrend(components, cfg);
+}
+
+/** حساب الدرجة والحالة من مكوّنات جاهزة. مفصولة عشان تتستخدم من غير قراءات قاعدة. */
+export function scoreTrend(components: TrendComponents, cfg: TrendSettings): TrendResult {
+  const signals = components.signal_count;
+  const signalScore = Math.min(1, signals / 12);
+  const velocityScore = Math.min(1, components.velocity / 0.6);
+  const accelScore = Math.max(0, Math.min(1, components.acceleration / 0.4));
+  const engagementScore = Math.min(1, components.engagement_total / 20000);
+
+  const score = Number(
+    (
+      100 *
+      (0.28 * signalScore +
+        0.2 * velocityScore +
+        0.18 * accelScore +
+        0.14 * components.diversity +
+        0.1 * components.geo_relevance +
+        0.06 * components.recency +
+        0.04 * engagementScore)
+    ).toFixed(1)
+  );
+
+  let state: TrendResult['state'] = 'monitoring';
+  if (signals === 0) state = 'declining';
+  else if (score >= cfg.highActivity) state = 'high_activity';
+  else if (score >= cfg.fastGrowth) state = 'fast_growth';
+  else if (score >= cfg.rising) state = 'rising';
+  else if (score < cfg.declining) state = 'declining';
+
   return { score, state, components };
+}
+
+/**
+ * ترند قضية اتولدت للتو بمنشور واحد، بنفس معادلة computeTrend لكن من غير
+ * أي قراءة من القاعدة: القيم دي بتتكتب في نفس سطر الـINSERT بتاع القضية.
+ */
+export function freshTopicTrend(
+  input: { geoScope: string | null; activityIso: string; sourceCount?: number; engagementTotal?: number },
+  cfg: TrendSettings,
+  now: number = Date.now()
+): TrendResult {
+  const activityMs = new Date(input.activityIso).getTime();
+  const windowStart = now - cfg.windowHours * 3600_000;
+  const inWindow = Number.isFinite(activityMs) && activityMs >= windowStart;
+  const signals = inWindow ? 1 : 0;
+  const sources = inWindow ? Math.max(1, input.sourceCount ?? 1) : 0;
+  const engagement = inWindow ? input.engagementTotal ?? 0 : 0;
+  const velocity = Number((signals / cfg.windowHours).toFixed(3));
+  const recencyHours = Math.max(0, (now - activityMs) / 3600_000);
+  const recency = Math.max(0, 1 - recencyHours / (cfg.windowHours * 2));
+  const geoRelevance = input.geoScope === 'mahalla' ? 1 : input.geoScope === 'gharbia' ? 0.7 : input.geoScope === 'egypt' ? 0.4 : 0.15;
+  const diversity = Math.min(1, sources / 4);
+
+  return scoreTrend(
+    {
+      signal_count: signals,
+      prev_signal_count: 0,
+      velocity,
+      acceleration: velocity,
+      source_count: sources,
+      engagement_total: engagement,
+      geo_relevance: Number(geoRelevance.toFixed(2)),
+      recency: Number(recency.toFixed(2)),
+      diversity: Number(diversity.toFixed(2))
+    },
+    cfg
+  );
 }
 
 /** آخر لقطة لكل قضية، تُقرأ مرة واحدة في الدورة بدل استعلام لكل قضية. */
