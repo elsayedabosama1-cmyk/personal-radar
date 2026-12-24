@@ -358,13 +358,9 @@ export async function runIngestion(envInput: Env, options: { sourceId?: number; 
   // القضايا دي اتكتب لها ترندها واتجاهها في نفس سطر الـINSERT، فمفيش داعي
   // نقراها من القاعدة ونكتب عليها نفس القيم تاني في نفس الدورة.
   const freshTopicIds = new Set(assign.freshTopicIds);
-  const touched = await env.DB.prepare(
-    `SELECT DISTINCT topic_id FROM topic_items WHERE added_at >= ?`
-  )
-    .bind(startedAt)
-    .all<{ topic_id: number }>();
-
-  const touchedIds = (touched.results ?? []).map((row) => row.topic_id);
+  // القضايا الملموسة بترجع من assignPendingItems نفسها بدل ما نمسح topic_items
+  // كل الدورة: نفس النتيجة بالظبط (مفيش حد تاني بيكتب topic_items داخل الدورة).
+  const touchedIds = assign.touchedTopicIds;
   // لقطة الترند مرة كل فترة (افتراضيًا ساعة) بدل كل دورة: الحد اليومي للكتابة
   // في D1 على مستوى الحساب كله، واللقطات كانت أكبر بند متكرر فيه.
   setPhase('trend');

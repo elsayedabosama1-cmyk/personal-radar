@@ -185,6 +185,8 @@ export interface AssignResult {
   attached: number;
   /** قضايا اتولدت في الدورة دي بمنشور واحد وقيم ترندها/اتجاهها اتكتبت في الـINSERT. */
   freshTopicIds: number[];
+  /** كل القضايا اللي اتلمست في الدورة دي (اتولدت أو استقبلت منشورًا). */
+  touchedTopicIds: number[];
 }
 
 const GENERIC_CACHE_KEY = 'cluster.generic_tokens';
@@ -265,7 +267,7 @@ export async function assignPendingItems(
     .all<ItemRow>();
 
   const rows = items.results ?? [];
-  if (rows.length === 0) return { processed: 0, created: 0, attached: 0, freshTopicIds: [] };
+  if (rows.length === 0) return { processed: 0, created: 0, attached: 0, freshTopicIds: [], touchedTopicIds: [] };
 
   const topicRows = await env.DB.prepare(
     `SELECT id, title, keywords_json, primary_location_id, category, geo_scope, last_activity_at
@@ -430,7 +432,10 @@ export async function assignPendingItems(
   }
 
   const freshTopicIds = Array.from(freshCandidates).filter((id) => (pendingUpdates.get(id)?.extraAttaches ?? 0) === 0);
-  return { processed: rows.length, created, attached, freshTopicIds };
+  // القضايا الملموسة معروفة هنا أصلًا؛ رجوعها بيوفّر استعلام
+  // `SELECT DISTINCT topic_id FROM topic_items WHERE added_at >= ?` كل دورة،
+  // وده كان بيمسح الجدول كله (~٦٩٣٧ صف) كل ٣٠ دقيقة.
+  return { processed: rows.length, created, attached, freshTopicIds, touchedTopicIds: Array.from(touched) };
 }
 
 /** إجمالي التفاعل المخزّن على المنشور، لو موجود. */
