@@ -13,7 +13,7 @@ import { evaluateAlerts } from '../analysis/alerts';
 import { computeTopicInsights } from '../analysis/insights';
 import { pruneOldData, cutoffIso } from '../analysis/retention';
 import { isBlockedUrl, loadBlockedDomains } from '../lib/blocklist';
-import { instrumentEnv, metricsEnabled, metricsLogLine, metricsTopWrites, setPhase, startMetrics } from '../lib/db-metrics';
+import { instrumentEnv, metricsEnabled, metricsLogLine, metricsReport, metricsTopReads, metricsTopWrites, setPhase, startMetrics } from '../lib/db-metrics';
 import { currentCycleWrites, readWriteBudget, recordWriteUsage } from '../lib/write-budget';
 import { loadDnsCache, saveDnsCache } from '../lib/dns-store';
 
@@ -424,6 +424,17 @@ export async function runIngestion(envInput: Env, options: { sourceId?: number; 
   await saveDnsCache(env);
   const cycleWrites = currentCycleWrites();
   const dayTotal = await recordWriteUsage(envInput, cycleWrites - collectionWrites);
+  // صف واحد في الدورة بيحفظ أكبر بنود القراءة: سقف قراءة D1 على مستوى الحساب
+  // كله، ولما بيضرب بنحتاج اسم الاستعلام مش تخمين.
+  try {
+    await envInput.DB.prepare(
+      'INSERT INTO user_settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at'
+    )
+      .bind('reads.last_cycle_top', `${metricsReport().totalReads} :: ${metricsTopReads(10)}`, nowIso())
+      .run();
+  } catch {
+    /* القياس ما يكسرش الدورة */
+  }
   if (metricsEnabled(env)) console.log(metricsLogLine());
   if (dayTotal >= 0) console.log(`write-budget: الدورة كتبت ${cycleWrites} صف؛ إجمالي اليوم ${dayTotal} من ${budget.limit}`);
 

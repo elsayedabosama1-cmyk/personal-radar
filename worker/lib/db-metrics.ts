@@ -127,6 +127,19 @@ export function metricsTopWrites(n = 10): string {
     .join(' ');
 }
 
+/**
+ * أكبر بنود القراءة في الدورة، بنفس شكل metricsTopWrites.
+ * D1 بيعد القراءة على مستوى الحساب كله، ولما السقف بيضرب بنحتاج نعرف
+ * الاستعلام المسؤول بالاسم بدل التخمين.
+ */
+export function metricsTopReads(n = 10): string {
+  return [...metricsReport().lines]
+    .sort((a, b) => b.reads - a.reads)
+    .slice(0, n)
+    .map((line) => `${line.phase}/${line.statement}=${line.reads}`)
+    .join(' ');
+}
+
 /** سطر واحد في اللوج: إجمالي الدورة + أكبر عشرة بنود كتابة. */
 export function metricsLogLine(): string {
   const report = metricsReport();
